@@ -119,6 +119,39 @@ def initialize_database() -> None:
                 points INTEGER NOT NULL,
                 UNIQUE(quiz_id, position)
             );
+            CREATE TABLE IF NOT EXISTS quiz_submissions (
+                id INTEGER PRIMARY KEY,
+                quiz_id INTEGER NOT NULL REFERENCES quizzes(id),
+                student_id INTEGER NOT NULL REFERENCES users(id),
+                answers_json TEXT NOT NULL,
+                points_earned INTEGER NOT NULL,
+                max_points INTEGER NOT NULL,
+                submitted_at TEXT NOT NULL,
+                UNIQUE(quiz_id, student_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_submissions_student ON quiz_submissions(student_id, quiz_id);
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS quiz_summaries (
+                quiz_id INTEGER PRIMARY KEY REFERENCES quizzes(id),
+                submitted_count INTEGER NOT NULL,
+                roster_count INTEGER NOT NULL,
+                points_earned INTEGER NOT NULL,
+                points_possible INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                quiz_id INTEGER REFERENCES quizzes(id),
+                kind TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(user_id, quiz_id, kind)
+            );
+            CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
             """
         )
 

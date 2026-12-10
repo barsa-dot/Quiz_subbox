@@ -1,9 +1,37 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Role, type User } from "./api";
 
-type StudentSummary = { student: { name: string; roll_number: string }; section: string; weeks: unknown[] };
-type RosterStudent = { id: number; full_name: string; roll_number: string };
-type TeacherRoster = { section: string; students: RosterStudent[] };
+type StudentWeek = {
+  quiz_id: number;
+  week_number: number;
+  topic: string;
+  opens_at: string;
+  deadline_at: string;
+  max_points: number;
+  status: "upcoming" | "open" | "submitted" | "missed";
+  submitted_early: boolean;
+  submission: { points_earned: number; max_points: number; submitted_at: string } | null;
+};
+type StudentSummary = { student: { name: string; roll_number: string }; section: string; weeks: StudentWeek[] };
+type RosterStudent = {
+  id: number;
+  full_name: string;
+  roll_number: string;
+  weeks: { week_number: number; topic: string; status: string; marks: number | null; max_points: number; submitted_at: string | null }[];
+  completion_count: number;
+  cycle_count: number;
+  closed_count: number;
+  marks_earned: number;
+  marks_possible: number;
+  grade_percent: number | null;
+};
+type TeacherRoster = {
+  section: string;
+  weeks: { week_number: number; topic: string; opens_at: string; deadline_at: string; max_points: number }[];
+  students: RosterStudent[];
+  next_deadline: string | null;
+};
+type TeacherNotification = { id: number; kind: string; message: string; created_at: string; quiz_id: number | null };
 type AdminSubscription = {
   id?: number;
   status: string;
@@ -65,10 +93,15 @@ export default function App() {
     }
   }
 
-  function signOut() {
-    void api("/logout", { method: "POST" }).catch(() => undefined);
-    localStorage.removeItem("quizbox-token");
-    setUser(null);
+  async function signOut() {
+    try {
+      await api("/logout", { method: "POST" });
+      localStorage.removeItem("quizbox-token");
+      setUser(null);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not end the session.");
+    }
   }
 
   if (!user) {
@@ -179,40 +212,198 @@ function Dashboard({ user, onSignOut }: { user: User; onSignOut: () => void }) {
 }
 
 function StudentHome({ data, user }: { data: StudentSummary; user: User }) {
+  const [summary, setSummary] = useState(data);
+  const [activeQuiz, setActiveQuiz] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  async function refresh() {
+    try {
+      setSummary(await api<StudentSummary>("/student/dashboard"));
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not refresh your quiz status.");
+    }
+  }
+
+  if (activeQuiz !== null) {
+    return <QuizScreen quizId={activeQuiz} onBack={() => { setActiveQuiz(null); void refresh(); }} />;
+  }
+
+  const currentWeek = summary.weeks.find((week) => week.status === "open")
+    ?? summary.weeks.find((week) => week.status === "upcoming")
+    ?? summary.weeks.at(-1);
+  const completed = summary.weeks.filter((week) => week.status === "submitted").length;
+  const formatDate = (value: string) => new Date(value).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
   return (
     <>
-      <section className="hero-card student-hero">
-        <div>
-          <span className="status-pill status-open">● &nbsp;Week one · Ready</span>
-          <h2>Your first quiz is<br className="desktop-break" /> just around the corner.</h2>
-          <p>Weekly quizzes and your results will show up here.</p>
-        </div>
-        <div className="hero-art" aria-hidden="true"><div className="orbit"><span>✦</span></div><div className="art-note">01<br /><small>OF 05</small></div></div>
-        <div className="student-meta"><span><small>SECTION</small>{data.section}</span><span><small>ROLL NUMBER</small>{user.roll_number}</span></div>
-      </section>
+      {error && <p className="alert error" role="alert">{error}</p>}
+      {currentWeek ? (
+        <section className="hero-card student-hero">
+          <div className="current-quiz">
+            <span className={`status-pill status-${currentWeek.status === "missed" ? "missed" : currentWeek.status === "submitted" ? "submitted" : currentWeek.status}`}>
+              ● &nbsp;Week {currentWeek.week_number} · {statusLabel(currentWeek.status)}
+            </span>
+            <h2>{currentWeek.topic}</h2>
+            <p>{currentWeek.status === "open" ? "Your quiz is ready. Take a moment, find a quiet spot and begin." : currentWeek.status === "submitted" ? "Nice work. Your quiz result is in." : currentWeek.status === "missed" ? "This quiz window has closed." : "This week’s quiz will open soon."}</p>
+            <div className="current-quiz-meta"><span>DEADLINE</span><strong>{formatDate(currentWeek.deadline_at)} IST</strong></div>
+            {currentWeek.status === "open" && <button className="button primary" onClick={() => setActiveQuiz(currentWeek.quiz_id)}>Start quiz <span aria-hidden="true">→</span></button>}
+            {currentWeek.submission && <div className="student-result"><span>YOUR MARKS</span><strong>{currentWeek.submission.points_earned} <small>/ {currentWeek.submission.max_points}</small></strong></div>}
+            {currentWeek.status === "missed" && <p className="missed-note">Missed quizzes count as 0 marks after the deadline.</p>}
+          </div>
+          <div className="hero-art" aria-hidden="true"><div className="orbit"><span>✦</span></div><div className="art-note">{String(currentWeek.week_number).padStart(2, "0")}<br /><small>OF 05</small></div></div>
+          <div className="student-meta"><span><small>SECTION</small>{summary.section}</span><span><small>ROLL NUMBER</small>{user.roll_number}</span></div>
+        </section>
+      ) : (
+        <section className="empty-quiz-card"><span className="status-pill status-upcoming">● &nbsp;Getting ready</span><h2>Your weekly quiz will appear here</h2><p>Your teacher is preparing the five-week cycle. Check back soon.</p></section>
+      )}
       <section className="section-block">
-        <div className="section-heading"><div><p className="eyebrow">YOUR JOURNEY</p><h2>Five weeks, one step at a time</h2></div><span className="muted tiny">0 of 5 complete</span></div>
-        <div className="week-strip">{[1, 2, 3, 4, 5].map((week) => <div className="week-step" key={week}><span className="week-number">{String(week).padStart(2, "0")}</span><span className="week-line" /><small>Week {week}</small></div>)}</div>
+        <div className="section-heading"><div><p className="eyebrow">YOUR JOURNEY</p><h2>Five weeks, one step at a time</h2></div><span className="muted tiny">{completed} of 5 submitted</span></div>
+        <div className="week-strip">{[1, 2, 3, 4, 5].map((number) => {
+          const week = summary.weeks.find((item) => item.week_number === number);
+          return <div className={`week-step ${week ? `week-${week.status}` : ""}`} key={number}><span className="week-number">{String(number).padStart(2, "0")}</span><span className="week-line" /><small>Week {number}</small><small className="week-caption">{week ? statusLabel(week.status) : "Not scheduled"}</small></div>;
+        })}</div>
       </section>
     </>
   );
 }
 
+function statusLabel(status: string): string {
+  return status === "submitted_early" ? "Submitted · awaiting close" :
+    status === "submitted" ? "Submitted" :
+      status === "missed" ? "Missed" :
+        status === "open" ? "Open now" :
+          status === "upcoming" ? "Upcoming" : status;
+}
+
+type QuizQuestion = { id: number; position: number; prompt: string; topic: string; choices: string[]; points: number };
+type OpenQuiz = { quiz_id: number; week_number: number; topic: string; deadline_at: string; max_points: number; questions: QuizQuestion[] };
+
+function QuizScreen({ quizId, onBack }: { quizId: number; onBack: () => void }) {
+  const [quiz, setQuiz] = useState<OpenQuiz | null>(null);
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [review, setReview] = useState(false);
+  const [result, setResult] = useState<{ points_earned: number; max_points: number } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<OpenQuiz>(`/student/quizzes/${quizId}`).then(setQuiz).catch((reason: Error) => setError(reason.message));
+  }, [quizId]);
+
+  async function submit() {
+    if (!quiz || Object.keys(answers).length !== quiz.questions.length) return;
+    setBusy(true);
+    setError("");
+    try {
+      const submitted = await api<{ points_earned: number; max_points: number }>(`/student/quizzes/${quizId}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ answers: Object.entries(answers).map(([question_id, selected_index]) => ({ question_id: Number(question_id), selected_index })) }),
+      });
+      setResult(submitted);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Your answers could not be submitted.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (result) {
+    return <section className="quiz-panel result-panel"><p className="eyebrow">WEEK {quiz?.week_number} · SUBMITTED</p><span className="result-check" aria-hidden="true">✓</span><h2>Your answers are in.</h2><p className="muted">Your marks have been recorded and shared with your teacher.</p><div className="result-score"><span>YOUR MARKS</span><strong>{result.points_earned}<small> / {result.max_points}</small></strong></div><button className="button primary" onClick={onBack}>Back to dashboard</button></section>;
+  }
+  if (!quiz) return <section className="quiz-panel">{error ? <p className="alert error" role="alert">{error}</p> : <p className="muted">Loading your quiz…</p>}<button className="text-button" onClick={onBack}>← Back to dashboard</button></section>;
+
+  const question = quiz.questions[questionIndex];
+  const answeredCount = Object.keys(answers).length;
+  const progress = Math.round(answeredCount / quiz.questions.length * 100);
+  return (
+    <section className="quiz-panel">
+      <button className="text-button back-button" onClick={onBack}>← Back to dashboard</button>
+      <div className="quiz-heading"><div><p className="eyebrow">WEEK {quiz.week_number} · {quiz.topic}</p><h2>{review ? "Review your answers" : "Take your time."}</h2></div><span className="quiz-deadline">DEADLINE<br /><strong>{new Date(quiz.deadline_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</strong></span></div>
+      <div className="quiz-progress"><div className="progress-label"><span>{review ? `${answeredCount} of ${quiz.questions.length} answered` : `Question ${questionIndex + 1} of ${quiz.questions.length}`}</span><span>{answeredCount}/{quiz.questions.length} answered</span></div><div className="progress-track" role="progressbar" aria-label="Quiz answer progress" aria-valuemin={0} aria-valuemax={quiz.questions.length} aria-valuenow={answeredCount}><span style={{ width: `${progress}%` }} /></div></div>
+      {!review ? (
+        <div className="question-card">
+          <span className="question-tag">{question.topic} · {question.points} marks</span>
+          <h3>{question.prompt}</h3>
+          <fieldset className="choice-list"><legend className="sr-only">Choose one answer</legend>{question.choices.map((choice, index) => <label className={answers[question.id] === index ? "choice-option chosen" : "choice-option"} key={`${question.id}-${index}`}><input type="radio" name={`question-${question.id}`} checked={answers[question.id] === index} onChange={() => setAnswers((current) => ({ ...current, [question.id]: index }))} /><span className="choice-letter">{String.fromCharCode(65 + index)}</span><span>{choice}</span></label>)}</fieldset>
+          <div className="quiz-nav">{questionIndex > 0 ? <button className="button secondary" onClick={() => setQuestionIndex((index) => index - 1)}>Previous</button> : <span className="muted tiny">Your answers are saved as you go.</span>}{questionIndex < quiz.questions.length - 1 ? <button className="button primary" onClick={() => setQuestionIndex((index) => index + 1)}>Next question →</button> : <button className="button primary" onClick={() => setReview(true)}>Review answers →</button>}</div>
+        </div>
+      ) : (
+        <div className="review-card"><p className="muted">Check each response before you submit. You can go back and change an answer.</p><ol>{quiz.questions.map((item, index) => <li key={item.id}><strong>{index + 1}. {item.prompt}</strong><span>{answers[item.id] === undefined ? <em>Not answered</em> : item.choices[answers[item.id]]}</span><button className="text-button" onClick={() => { setQuestionIndex(index); setReview(false); }}>Edit</button></li>)}</ol>
+          {answeredCount !== quiz.questions.length && <p className="alert info">Answer every question before submitting ({answeredCount} of {quiz.questions.length} complete).</p>}
+          {error && <p className="alert error" role="alert">{error}</p>}
+          <div className="quiz-nav"><button className="button secondary" onClick={() => setReview(false)}>Continue quiz</button><button className="button primary" disabled={busy || answeredCount !== quiz.questions.length} onClick={submit}>{busy ? "Submitting…" : "Submit quiz"}</button></div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function TeacherHome({ data }: { data: TeacherRoster }) {
+  const [roster, setRoster] = useState(data);
+  const [notifications, setNotifications] = useState<TeacherNotification[]>([]);
   const [search, setSearch] = useState("");
-  const students = data.students.filter((student) => `${student.full_name} ${student.roll_number}`.toLowerCase().includes(search.toLowerCase()));
+  const [error, setError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState(new Date());
+  const students = roster.students.filter((student) => `${student.full_name} ${student.roll_number}`.toLowerCase().includes(search.toLowerCase()));
+
+  async function refresh() {
+    try {
+      const [latestRoster, latestNotifications] = await Promise.all([
+        api<TeacherRoster>("/teacher/roster"),
+        api<{ notifications: TeacherNotification[] }>("/teacher/notifications"),
+      ]);
+      setRoster(latestRoster);
+      setNotifications(latestNotifications.notifications);
+      setUpdatedAt(new Date());
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not refresh the class roster.");
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 10000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function weekStatusClass(status: string): string {
+    return status === "missed" ? "status-missed" :
+      status === "submitted" ? "status-submitted" :
+        status === "submitted_early" ? "status-early" :
+          status === "open" ? "status-open" : "status-upcoming";
+  }
+
   return (
     <section className="section-block">
       <div className="stat-grid">
-        <div className="stat-card"><span>ENROLLED STUDENTS</span><strong>{data.students.length}</strong><small>in your section</small></div>
-        <div className="stat-card"><span>QUIZ CYCLE</span><strong>5 weeks</strong><small>weekly check-ins</small></div>
-        <div className="stat-card"><span>SECTION</span><strong className="stat-section">{data.section}</strong><small>Northbridge University</small></div>
+        <div className="stat-card"><span>ENROLLED STUDENTS</span><strong>{roster.students.length}</strong><small>in your section</small></div>
+        <div className="stat-card"><span>QUIZ CYCLE</span><strong>{roster.weeks.length ? "5 weeks" : "Not scheduled"}</strong><small>{roster.weeks.length ? "weekly check-ins" : "set up your first cycle below"}</small></div>
+        <div className="stat-card"><span>NEXT DEADLINE</span><strong className="stat-section">{roster.next_deadline ? new Date(roster.next_deadline).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }) : "—"}</strong><small>Last synced {updatedAt.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</small></div>
       </div>
-      <div className="section-heading roster-head"><div><p className="eyebrow">CLASS ROSTER</p><h2>Your students</h2></div><label className="search-wrap"><span className="sr-only">Search by student name or roll number</span><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search students…" /></label></div>
-      <div className="table-card"><table><thead><tr><th>STUDENT</th><th>ROLL NO.</th><th>QUIZ STATUS</th><th>GRADE</th></tr></thead><tbody>
-        {students.map((student) => <tr key={student.id}><td><span className="student-name">{student.full_name}</span></td><td>{student.roll_number}</td><td><span className="status-pill status-upcoming">Cycle not started</span></td><td className="grade-muted">—</td></tr>)}
-        {students.length === 0 && <tr><td colSpan={4} className="empty-cell">No students match “{search}”. Try a name or roll number.</td></tr>}
+      <div className="section-heading roster-head"><div><p className="eyebrow">CLASS ROSTER</p><h2>Your students</h2></div><div className="roster-tools"><button className="text-button refresh-button" onClick={() => void refresh()}>↻ Refresh marks</button><label className="search-wrap"><span className="sr-only">Search by student name or roll number</span><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search students…" /></label></div></div>
+      {error && <p className="alert error" role="alert">{error}</p>}
+      <div className="table-card"><table><thead><tr><th>STUDENT · ROLL NO.</th>{roster.weeks.map((week) => <th key={week.week_number}>WEEK {week.week_number}<small className="th-topic">{week.topic}</small></th>)}<th>COMPLETION</th><th>CURRENT GRADE</th></tr></thead><tbody>
+        {students.map((student) => <tr key={student.id}><td data-label="STUDENT · ROLL NO."><span className="student-name">{student.full_name}</span><small className="roll-number">{student.roll_number}</small></td>
+          {roster.weeks.map((week) => {
+            const result = student.weeks.find((item) => item.week_number === week.week_number);
+            return <td data-label={`WEEK ${week.week_number} · ${week.topic}`} key={week.week_number}>{result ? <div className="roster-week"><span className={`status-pill ${weekStatusClass(result.status)}`}>{statusLabel(result.status)}</span><strong className={result.status === "missed" ? "missed-mark" : ""}>{result.marks === null ? result.status === "missed" ? "0" : "—" : `${result.marks} / ${result.max_points}`}</strong></div> : <span className="grade-muted">—</span>}</td>;
+          })}
+          <td data-label="COMPLETION"><span className="completion-value">{student.completion_count} of {student.cycle_count || 5}</span><small className="roll-number">submitted</small></td>
+          <td data-label="CURRENT GRADE">{student.marks_possible ? <><span className="grade-value">{student.marks_earned} / {student.marks_possible}</span><small className="roll-number">{student.grade_percent}%</small></> : <span className="grade-muted">Awaiting results</span>}</td></tr>)}
+        {students.length === 0 && <tr><td colSpan={roster.weeks.length + 3} className="empty-cell">No students match “{search}”. Try a name or roll number.</td></tr>}
       </tbody></table></div>
+      {notifications.length > 0 && <section className="weekly-summaries"><div className="section-heading"><div><p className="eyebrow">IN-APP UPDATES</p><h2>Weekly summaries</h2></div></div><div className="summary-list">{notifications.map((item) => <article className="summary-item" key={item.id}><span className="summary-icon" aria-hidden="true">✓</span><div><strong>{item.message}</strong><small>{new Date(item.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}</small></div></article>)}</div></section>}
+      {roster.weeks.length === 0 && <div className="empty-roster">There is no active quiz cycle for this class yet. Once the department subscription is active, create and preview your five weekly packs below.</div>}
       <ScheduleBuilder />
     </section>
   );
@@ -242,11 +433,12 @@ function AdminHome({ data }: { data: AdminSummary }) {
   }
 
   async function pay() {
-    if (!pendingId) return;
+    const subscriptionId = pendingId ?? current.subscription.id;
+    if (!subscriptionId) return;
     setBusy(true);
     setError("");
     try {
-      await api(`/admin/subscriptions/${pendingId}/simulate-payment`, { method: "POST" });
+      await api(`/admin/subscriptions/${subscriptionId}/simulate-payment`, { method: "POST" });
       const latest = await api<AdminSummary>("/admin/dashboard");
       setCurrent(latest);
       setPendingId(null);

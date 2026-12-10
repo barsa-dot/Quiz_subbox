@@ -33,11 +33,16 @@ In separate terminals from the repository root:
 
 ```powershell
 python -m uvicorn backend.quizbox.main:app --reload
+# In a third terminal, deliver scheduled quizzes and close deadlines:
+python -m backend.quizbox.worker
 npm run dev
 ```
 
 Open the Vite URL printed by `npm run dev` (normally http://localhost:5173).
 The local SQLite database is `backend/quizbox.db`; it is ignored by Git.
+The worker checks the Asia/Kolkata schedule every 15 seconds and safely catches
+up after a restart. Use `python -m backend.quizbox.worker --once` to process due
+events once.
 
 ## Demo accounts
 

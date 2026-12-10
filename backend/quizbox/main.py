@@ -8,7 +8,15 @@ from pydantic import BaseModel, Field
 
 from .cycles import TIMEZONE, active_subscription, build_schedule, create_cycle
 from .database import get_db, initialize_database
-from .security import hash_password, require_role, token_digest, verify_password
+from .quizzes import (
+    get_open_quiz,
+    process_due_quizzes,
+    student_dashboard_data,
+    submit_quiz,
+    teacher_notifications,
+    teacher_roster_data,
+)
+from .security import require_role, token_digest, verify_password
 
 initialize_database()
 app = FastAPI(title="QuizBox API", version="1.0.0")
@@ -40,6 +48,15 @@ class QuizPackInput(BaseModel):
 
 class CycleCreateRequest(SchedulePreviewRequest):
     packs: list[QuizPackInput] = Field(min_length=5, max_length=5)
+
+
+class QuestionAnswer(BaseModel):
+    question_id: int = Field(gt=0)
+    selected_index: int = Field(ge=0, le=5)
+
+
+class QuizSubmissionRequest(BaseModel):
+    answers: list[QuestionAnswer] = Field(min_length=1, max_length=20)
 
 
 @app.get("/api/health")
@@ -98,12 +115,35 @@ def me(user: dict[str, Any] = Depends(require_role("student", "teacher", "admin"
 
 
 @app.get("/api/student/dashboard")
-def student_dashboard(user: dict[str, Any] = Depends(require_role("student"))) -> dict[str, Any]:
-    return {
-        "student": {"name": user["full_name"], "roll_number": user["roll_number"]},
-        "section": user["section_name"],
-        "weeks": [],
-    }
+def student_dashboard(
+    user: dict[str, Any] = Depends(require_role("student")),
+    connection=Depends(get_db),
+) -> dict[str, Any]:
+    return student_dashboard_data(connection, user)
+
+
+@app.get("/api/student/quizzes/{quiz_id}")
+def student_quiz(
+    quiz_id: int,
+    user: dict[str, Any] = Depends(require_role("student")),
+    connection=Depends(get_db),
+) -> dict[str, Any]:
+    return get_open_quiz(connection, quiz_id, user)
+
+
+@app.post("/api/student/quizzes/{quiz_id}/submit")
+def student_submit_quiz(
+    quiz_id: int,
+    payload: QuizSubmissionRequest,
+    user: dict[str, Any] = Depends(require_role("student")),
+    connection=Depends(get_db),
+) -> dict[str, Any]:
+    return submit_quiz(
+        connection,
+        quiz_id,
+        user,
+        [answer.model_dump() for answer in payload.answers],
+    )
 
 
 @app.get("/api/teacher/roster")
@@ -111,16 +151,15 @@ def teacher_roster(
     user: dict[str, Any] = Depends(require_role("teacher")),
     connection=Depends(get_db),
 ) -> dict[str, Any]:
-    rows = connection.execute(
-        """
-        SELECT id, full_name, roll_number
-        FROM users
-        WHERE role = 'student' AND section_id = ?
-        ORDER BY full_name COLLATE NOCASE
-        """,
-        (user["section_id"],),
-    ).fetchall()
-    return {"section": user["section_name"], "students": [dict(row) for row in rows]}
+    return teacher_roster_data(connection, user)
+
+
+@app.get("/api/teacher/notifications")
+def teacher_notification_list(
+    user: dict[str, Any] = Depends(require_role("teacher")),
+    connection=Depends(get_db),
+) -> dict[str, Any]:
+    return {"notifications": teacher_notifications(connection, user["id"])}
 
 
 @app.get("/api/teacher/students/{student_id}")
