@@ -68,6 +68,12 @@ Open **http://localhost:5173**. Vite forwards `/api` requests to the local API a
 
 The two breaks belong to the same Friday shift even though one occurs after midnight. Payments are simulated; no card details or real payment provider are used.
 
+Each pickup shows the portions still available for every dish. Sold-out dishes cannot be selected. Availability updates after reservations and cancellations and every 20 seconds while the customer page is visible. **Refresh availability** checks immediately.
+
+### Add a kitchen
+
+Sign in as **Coordinator** and open **Add kitchen**. Enter its name, pickup address, and a separate sign-in email and password. Sign in with the new kitchen's credentials, open **Kitchen settings**, and add dishes, publish a meal pass, and set pickup times and portions. A published pass makes the kitchen visible in the customer catalog.
+
 ### Workplace demo
 
 To load the repeatable 30-booking coordinator example (18 at Friday 11 PM and 12 at Saturday 1 AM), run this once after the regular seed:

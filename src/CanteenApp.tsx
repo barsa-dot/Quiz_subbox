@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 type Role = "employee" | "coordinator" | "kitchen" | "customer" | "restaurant_operator";
 type CanteenUser = {
@@ -104,6 +104,7 @@ type DashboardData = {
   restaurant?: { id: number; name: string; description: string; pickup_location: string };
   restaurantCatalog?: Restaurant[];
   packing_list?: PackingItem[];
+  restaurant_catalog?: Restaurant[];
   workplace_packing_list?: PackingItem[];
   dishes?: { id: number; name: string; description: string; active: number }[];
   orders?: RestaurantOrder[];
@@ -311,29 +312,36 @@ function Brand() {
 
 function AppShell({ user, onSignOut, authError }: { user: CanteenUser; onSignOut: () => void; authError: string }) {
   const [data, setData] = useState<DashboardData | null>(null);
-  const [catalog, setCatalog] = useState<Restaurant[]>([]);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const latestRefresh = useRef(0);
 
   const refresh = useCallback(async () => {
+    const refreshNumber = ++latestRefresh.current;
     try {
       const dashboard = await foodApi<DashboardData>("/dashboard");
       if (user.role === "employee") {
         const history = await foodApi<{ reports: MealHistory[] }>("/employee/history");
         dashboard.employee_history = history.reports;
       }
+      if (refreshNumber !== latestRefresh.current) return;
       setData(dashboard);
-      if (user.role === "customer") {
-        const menu = await foodApi<{ restaurants: Restaurant[] }>("/restaurants");
-        setCatalog(menu.restaurants);
-      }
       setError("");
     } catch (reason) {
-      setError(messageOf(reason, "The canteen could not be reached. Try refreshing."));
+      if (refreshNumber === latestRefresh.current) {
+        setError(messageOf(reason, "The canteen could not be reached. Try refreshing."));
+      }
     }
   }, [user.role]);
 
   useEffect(() => { void refresh(); }, [refresh, refreshKey]);
+  useEffect(() => {
+    if (user.role !== "customer") return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [refresh, user.role]);
 
   const title = user.role === "customer" ? "Order a meal"
     : user.role === "employee" ? "Tonight at work"
@@ -363,7 +371,7 @@ function AppShell({ user, onSignOut, authError }: { user: CanteenUser; onSignOut
         </div>
         {(authError || error) && <p className="mc-alert mc-error" role="alert">{authError || error}</p>}
         {!data ? <div className="mc-loading" role="status">Loading your meal service…</div> : (
-          user.role === "customer" ? <CustomerHome data={data} restaurants={catalog} refresh={refresh} /> :
+          user.role === "customer" ? <CustomerHome data={data} restaurants={data.restaurant_catalog ?? []} refresh={refresh} /> :
             user.role === "employee" ? <EmployeeHome data={data} refresh={refresh} /> :
               user.role === "coordinator" ? <CoordinatorHome data={data} refresh={refresh} /> :
                 user.role === "kitchen" ? <KitchenHome data={data} refresh={refresh} /> :
@@ -472,27 +480,40 @@ function CustomerHome({ data, restaurants, refresh }: {
       )}
       {restaurants.map((restaurant) => {
         const ownedPass = data.passes.find((item) => item.restaurant_id === restaurant.id && item.status === "active");
-        if (!ownedPass) return null;
-        const selected = selectedDish[restaurant.id] ?? restaurant.dishes[0]?.id;
         return (
           <section className="mc-slots-section" id={`slots-${restaurant.id}`} key={`slots-${restaurant.id}`}>
-            <SectionHeading kicker="YOUR PICKUP, YOUR TIME" title={`${restaurant.name} · choose a break`} trailing={`${ownedPass.meal_credits} credits available`} />
+            <SectionHeading kicker={restaurant.name} title="Pickup availability" />
+            <button className="mc-button mc-secondary" disabled={busy} onClick={() => void refresh()}>Refresh availability</button>
+            {restaurant.slots.length === 0 && <p className="mc-muted-copy">No upcoming pickups.</p>}
             <div className="mc-slot-grid">
-              {restaurant.slots.map((slot) => (
+              {restaurant.slots.map((slot) => {
+                const firstAvailable = slot.dishes.find((dish) => (dish.remaining ?? 0) > 0);
+                const selected = slot.dishes.find((dish) => dish.id === selectedDish[slot.id]) ?? firstAvailable;
+                const canReserve = !!ownedPass && !!selected && (selected.remaining ?? 0) > 0;
+                return (
                 <article className="mc-slot-card" key={slot.id}>
                   <span className="mc-slot-date">{dateTime(slot.service_at)} IST</span>
                   <p className="mc-slot-shift">Shift starting {new Date(`${slot.shift_date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}</p>
                   <div className="mc-slot-pickup"><span>⌖</span><span><strong>Pickup point</strong><small>{slot.location}</small></span></div>
-                  <label className="mc-field-label" htmlFor={`dish-${slot.id}`}>Choose your meal</label>
-                  <select id={`dish-${slot.id}`} value={selected ?? ""} onChange={(event) => setSelectedDish((current) => ({ ...current, [restaurant.id]: Number(event.target.value) }))}>
-                    {slot.dishes.map((dish) => <option key={dish.id} value={dish.id} disabled={(dish.remaining ?? 0) <= 0}>{dish.name} · {dish.remaining ?? 0} left</option>)}
-                  </select>
+                  <ul className="mc-dish-stock" aria-label="Meal availability">
+                    {slot.dishes.map((dish) => {
+                      const remaining = dish.remaining ?? 0;
+                      return <li key={dish.id}>
+                        <button type="button" aria-pressed={selected?.id === dish.id} disabled={!remaining}
+                          onClick={() => setSelectedDish((current) => ({ ...current, [slot.id]: dish.id }))}>
+                          <span>{dish.name}</span>
+                          <small>{remaining === 0 ? "Sold out" : `${remaining} ${remaining === 1 ? "portion" : "portions"} left`}</small>
+                        </button>
+                      </li>;
+                    })}
+                  </ul>
                   <p className="mc-cutoff">Order before {dateTime(slot.cutoff_at)} IST</p>
-                  <button className="mc-button mc-amber mc-wide" disabled={busy || slot.dishes.every((dish) => (dish.remaining ?? 0) <= 0)} onClick={() => selected && void book(slot.id, selected)}>
-                    {slot.dishes.every((dish) => (dish.remaining ?? 0) <= 0) ? "This break is full" : "Reserve this meal"}
+                  <button className="mc-button mc-amber mc-wide" disabled={busy || !canReserve} onClick={() => selected && void book(slot.id, selected.id)}>
+                    {!firstAvailable ? "Sold out for this pickup" : !ownedPass ? "Meal pass required" : "Reserve this meal"}
                   </button>
                 </article>
-              ))}
+                );
+              })}
             </div>
           </section>
         );
@@ -733,6 +754,7 @@ function CoordinatorHome({ data, refresh }: { data: DashboardData; refresh: () =
   return (
     <div className="mc-content">
       <div className="mc-channel-banner"><span className="mc-channel-icon">✦</span><div><strong>{data.workplace?.name}</strong><span>Delivery point · {data.workplace?.delivery_point}</span></div>{plan ? <span className="mc-credit-chip">{plan.meal_credits} of {plan.initial_meals} team meals</span> : <span className="mc-state state-pending">No active plan</span>}</div>
+      <AddKitchen />
       {error && <p className="mc-alert mc-error" role="alert">{error}</p>}{notice && <p className="mc-alert mc-success" role="status">{notice}</p>}
       {!plan && <section className="mc-plan-purchase"><div><p className="mc-kicker">TEAM SUBSCRIPTION</p><h2>Five weeks of night-shift meals</h2><p>150 workplace deliveries · one receipt · ₹2,999 simulated payment.</p></div>{(data.plans ?? []).map((item) => <button className="mc-button mc-amber" key={item.id} disabled={busy} onClick={() => void buyTeamPlan(item.id)}>Activate · {money(item.price_cents)}</button>)}</section>}
       {plan && <div className="mc-plan-receipt"><strong>{plan.plan_name}</strong><span>Receipt {plan.receipt_number} · {plan.meal_credits} meals remain</span></div>}
@@ -754,6 +776,46 @@ function CoordinatorHome({ data, refresh }: { data: DashboardData; refresh: () =
       </details>
     </div>
   );
+}
+
+function AddKitchen() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [created, setCreated] = useState<{ name: string; email: string } | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setBusy(true);
+    setError("");
+    setCreated(null);
+    try {
+      const fields = Object.fromEntries(new FormData(form));
+      const kitchen = await foodApi<{ name: string; email: string }>("/coordinator/kitchens", {
+        method: "POST",
+        body: JSON.stringify(fields),
+      });
+      setCreated(kitchen);
+      form.reset();
+    } catch (reason) {
+      setError(messageOf(reason, "Could not add this kitchen."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className="mc-settings">
+    <summary>Add kitchen</summary>
+    <form className="mc-owner-form" onSubmit={(event) => void submit(event)}>
+      <label>Kitchen name<input name="name" required maxLength={120} /></label>
+      <label>Pickup address<input name="pickup_location" required maxLength={160} /></label>
+      <label>Kitchen sign-in email<input name="email" type="email" required maxLength={100} /></label>
+      <label>Kitchen password<input name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={200} /></label>
+      {error && <p className="mc-alert mc-error" role="alert">{error}</p>}
+      {created && <p className="mc-alert mc-success" role="status">{created.name} added. Sign in as {created.email} to add dishes, a meal pass, and pickup slots.</p>}
+      <button className="mc-button mc-amber" disabled={busy}>{busy ? "Adding…" : "Add kitchen"}</button>
+    </form>
+  </details>;
 }
 
 function KitchenHome({ data, refresh }: { data: DashboardData; refresh: () => Promise<void> }) {

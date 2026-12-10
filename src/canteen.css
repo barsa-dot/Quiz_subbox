@@ -82,6 +82,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .mc-settings { padding: 16px; border: 1px solid #e5ded2; border-radius: 12px; background: var(--paper); }
 .mc-settings > summary { cursor: pointer; font-weight: 600; }
 .mc-settings[open] > summary { margin-bottom: 16px; }
+.mc-dish-stock { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.mc-dish-stock button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid #e5ded2; border-radius: 6px; background: var(--paper); color: #20304a; cursor: pointer; text-align: left; }
+.mc-dish-stock button[aria-pressed="true"] { border-color: #a86d1d; background: #fff4df; }
+.mc-dish-stock button:disabled { cursor: default; background: #f3f0e9; color: #625950; }
+.mc-dish-stock small { flex-shrink: 0; }
 .mc-role-choice { padding: 7px 9px; border: 1px solid #e4ded3; border-radius: 20px; background: white; color: #64707e; font-size: 10px; }
 .mc-role-choice.selected { border-color: #203352; background: #edf0f5; color: #152541; font-weight: 700; }
 .mc-small-muted { color: #8c9097; font-size: 10px; }

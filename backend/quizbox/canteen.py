@@ -24,6 +24,13 @@ class CanteenLogin(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class KitchenCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    pickup_location: str = Field(min_length=1, max_length=160)
+    email: str = Field(min_length=3, max_length=100)
+    password: str = Field(min_length=8, max_length=200)
+
+
 class PurchaseRequest(BaseModel):
     plan_id: int = Field(gt=0)
     idempotency_key: str = Field(min_length=8, max_length=120)
@@ -338,10 +345,12 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
                mp.included_meals, mp.validity_days
         FROM restaurants r JOIN meal_plans mp ON mp.restaurant_id = r.id
         WHERE r.owner_account_id IS NOT NULL AND mp.active = 1
-          AND r.id = COALESCE(
+          AND (r.id = COALESCE(
               (SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'canteen_primary_restaurant'),
               r.id
-          )
+          ) OR EXISTS (
+              SELECT 1 FROM app_settings WHERE key = 'canteen_listed_restaurant_' || r.id
+          ))
         ORDER BY r.name, mp.id
         """
     ).fetchall()
@@ -362,22 +371,27 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
             """,
             (restaurant["id"], now, now),
         ).fetchall()
-        availability = []
-        for slot in slots:
+        dishes_by_slot = {slot["id"]: [] for slot in slots}
+        if dishes_by_slot:
+            placeholders = ", ".join("?" for _ in dishes_by_slot)
             inventory = connection.execute(
-                """
-                SELECT d.id AS id, d.name AS name,
+                f"""
+                SELECT s.id AS slot_id, d.id AS id, d.name AS name,
                        MAX(0, MIN(st.available_portions, s.capacity -
                            (SELECT COUNT(*) FROM meal_bookings b
                             WHERE b.slot_id = s.id AND b.status != 'cancelled'))) AS remaining
                 FROM service_slots s
                 JOIN slot_stock st ON st.slot_id = s.id
                 JOIN menu_dishes d ON d.id = st.dish_id
-                WHERE s.id = ?
+                WHERE s.id IN ({placeholders}) AND d.active = 1
+                ORDER BY d.name
                 """,
-                (slot["id"],),
+                tuple(dishes_by_slot),
             ).fetchall()
-            availability.append({**dict(slot), "dishes": [dict(row) for row in inventory]})
+            for row in inventory:
+                dishes_by_slot[row["slot_id"]].append({
+                    "id": row["id"], "name": row["name"], "remaining": row["remaining"],
+                })
         result.append({
             "id": restaurant["id"],
             "name": restaurant["name"],
@@ -393,7 +407,7 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
                 "valid_until_preview": (now_date + timedelta(days=restaurant["validity_days"])).isoformat(),
             },
             "dishes": [dict(row) for row in dishes],
-            "slots": availability,
+            "slots": [{**dict(slot), "dishes": dishes_by_slot[slot["id"]]} for slot in slots],
         })
     return {"restaurants": result}
 
@@ -500,6 +514,8 @@ def purchase_pass(
            AND (channel = 'workplace' OR restaurant_id = COALESCE(
                (SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'canteen_primary_restaurant'),
                restaurant_id
+           ) OR EXISTS (
+               SELECT 1 FROM app_settings WHERE key = 'canteen_listed_restaurant_' || meal_plans.restaurant_id
            ))""",
         (payload.plan_id,),
     ).fetchone()
@@ -988,12 +1004,12 @@ def _publish_slots(
         if local <= now_ist(connection):
             raise HTTPException(status_code=422, detail="Service breaks must be in the future.")
         cutoff = local - timedelta(hours=2)
-        cursor = connection.execute(
+        connection.execute(
             """
             INSERT OR IGNORE INTO service_slots(shift_id, service_at, cutoff_at, location, capacity)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (shift["id"], local.isoformat(), cutoff.isoformat(), location, capacity),
+            (shift["id"], local.isoformat(), cutoff.isoformat(), location, service_break.capacity),
         )
         slot = connection.execute(
             "SELECT id FROM service_slots WHERE shift_id = ? AND service_at = ?",
@@ -1227,6 +1243,46 @@ def employee_history(
     return {"reports": [json.loads(row["snapshot_json"]) for row in snapshots]}
 
 
+@router.post("/coordinator/kitchens", status_code=201)
+def create_kitchen(
+    payload: KitchenCreateRequest,
+    user: dict[str, Any] = Depends(current_canteen_user),
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    _require_role(user, "coordinator")
+    name, location, email = payload.name.strip(), payload.pickup_location.strip(), payload.email.strip().lower()
+    mailbox, _, domain = email.partition("@")
+    if not name or not location or not mailbox or not domain or "@" in domain or any(char.isspace() for char in email):
+        raise HTTPException(422, "Enter a kitchen name, pickup address and valid sign-in email.")
+
+    password_hash = hash_password(payload.password)
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        if connection.execute("SELECT 1 FROM restaurants WHERE name = ?", (name,)).fetchone():
+            raise HTTPException(409, "A kitchen with that name already exists.")
+        if connection.execute("SELECT 1 FROM canteen_accounts WHERE username = ?", (email,)).fetchone():
+            raise HTTPException(409, "That sign-in email is already in use.")
+        kitchen_id = connection.execute(
+            "INSERT INTO restaurants(name, description, pickup_location) VALUES (?, '', ?)",
+            (name, location),
+        ).lastrowid
+        operator_id = connection.execute(
+            """INSERT INTO canteen_accounts(username, password_hash, full_name, role, restaurant_id)
+               VALUES (?, ?, ?, 'restaurant_operator', ?)""",
+            (email, password_hash, name, kitchen_id),
+        ).lastrowid
+        connection.execute("UPDATE restaurants SET owner_account_id = ? WHERE id = ?", (operator_id, kitchen_id))
+        connection.execute(
+            "INSERT INTO app_settings(key, value) VALUES (?, '1')",
+            (f"canteen_listed_restaurant_{kitchen_id}",),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    return {"id": kitchen_id, "name": name, "email": email}
+
+
 @router.get("/restaurant/dashboard")
 def restaurant_dashboard(
     user: dict[str, Any] = Depends(current_canteen_user),
@@ -1421,6 +1477,7 @@ def seed_canteen(connection: sqlite3.Connection, reset: bool = False) -> None:
             connection.execute(f"DELETE FROM {table}")
         connection.execute("DELETE FROM app_settings WHERE key = 'canteen_clock_override'")
         connection.execute("DELETE FROM app_settings WHERE key = 'canteen_primary_restaurant'")
+        connection.execute("DELETE FROM app_settings WHERE key GLOB 'canteen_listed_restaurant_*'")
 
     connection.execute(
         "INSERT OR IGNORE INTO workplaces(id, name, delivery_point) VALUES (1, 'Harbourlight Support Centre', 'North gate reception')"

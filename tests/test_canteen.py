@@ -78,6 +78,51 @@ def test_simple_demo_lists_one_kitchen_and_assigns_its_operator_to_workplace(mon
     assert client.post(path, headers=kitchen, json={"status": "packing"}).status_code == 200
 
 
+def test_coordinator_can_add_a_kitchen_with_live_portion_counts(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["canteen_seed", "--simple-demo"])
+    seed_demo()
+    customer = sign_in("customer@midnight.test", "customer123")
+    coordinator = sign_in("coordinator@midnight.test", "coordinator123")
+    path = "/api/canteen/coordinator/kitchens"
+    payload = {
+        "name": "Midtown Kitchen",
+        "pickup_location": "3 Station Road",
+        "email": "midtown@midnight.test",
+        "password": "midtown-test-password",
+    }
+    assert client.post(path, headers=customer, json=payload).status_code == 403
+    created = client.post(path, headers=coordinator, json=payload)
+    assert created.status_code == 201, created.text
+    assert client.post(path, headers=coordinator, json=payload).status_code == 409
+    kitchen_id = created.json()["id"]
+    operator = sign_in(payload["email"], payload["password"])
+    dish = client.post("/api/canteen/restaurant/menu", headers=operator, json={"name": "Wrap"}).json()
+    plan = client.post("/api/canteen/restaurant/plans", headers=operator, json={
+        "name": "Wrap pass", "price_cents": 5000, "included_meals": 5, "validity_days": 7,
+    }).json()
+    tomorrow = (datetime.now(IST) + timedelta(days=1)).replace(hour=23, minute=0, second=0, microsecond=0)
+    response = client.post("/api/canteen/restaurant/slots", headers=operator, json={
+        "shift_date": tomorrow.date().isoformat(),
+        "stock_per_dish": 2,
+        "breaks": [{"service_at": tomorrow.isoformat(), "location": payload["pickup_location"], "capacity": 10}],
+    })
+    assert response.status_code == 200, response.text
+    restaurant, _ = restaurant_plan(kitchen_id)
+    slot = restaurant["slots"][0]["id"]
+    assert restaurant["slots"][0]["dishes"][0]["remaining"] == 2
+    for username in ("customer@midnight.test", "customer2@midnight.test"):
+        headers = sign_in(username, "customer123")
+        buy_pass(headers, plan["id"])
+        booked = client.post("/api/canteen/bookings", headers=headers, json={"slot_id": slot, "dish_id": dish["id"]})
+        assert booked.status_code == 201, booked.text
+        if username == "customer@midnight.test":
+            assert restaurant_plan(kitchen_id)[0]["slots"][0]["dishes"][0]["remaining"] == 1
+    assert restaurant_plan(kitchen_id)[0]["slots"][0]["dishes"][0]["remaining"] == 0
+    booking_id = booked.json()["booking"]["id"]
+    assert client.post(f"/api/canteen/bookings/{booking_id}/cancel", headers=headers).status_code == 200
+    assert restaurant_plan(kitchen_id)[0]["slots"][0]["dishes"][0]["remaining"] == 1
+
+
 def test_seeded_canteen_is_additive_and_restaurant_owners_are_isolated() -> None:
     with connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 7
