@@ -162,16 +162,21 @@ const demoRoles = [
   { role: "coordinator", label: "Coordinator" },
 ] as const;
 
+const orderUpdates = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("midnight-order-updates");
+
 async function foodApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  const token = localStorage.getItem("midnight-token");
+  const token = sessionStorage.getItem("midnight-token");
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const apiOrigin = import.meta.env.VITE_CANTEEN_API_ORIGIN?.replace(/\/+$/, "") ?? "";
-  const response = await fetch(`${apiOrigin}/api/canteen${path}`, { ...init, headers });
+  const response = await fetch(`${apiOrigin}/api/canteen${path}`, { cache: "no-store", ...init, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: string } | null;
     throw new Error(body?.detail ?? `Request failed (${response.status})`);
+  }
+  if (init.method && init.method !== "GET" && path !== "/login" && path !== "/logout") {
+    orderUpdates?.postMessage("refresh");
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -227,9 +232,9 @@ export default function CanteenApp() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!localStorage.getItem("midnight-token")) return;
+    if (!sessionStorage.getItem("midnight-token")) return;
     foodApi<CanteenUser>("/me").then(setUser).catch((reason: Error) => {
-      localStorage.removeItem("midnight-token");
+      sessionStorage.removeItem("midnight-token");
       setError(reason.message);
     });
   }, []);
@@ -244,7 +249,7 @@ export default function CanteenApp() {
         method: "POST",
         body: JSON.stringify({ username: form.get("username"), password: form.get("password") }),
       });
-      localStorage.setItem("midnight-token", result.token);
+      sessionStorage.setItem("midnight-token", result.token);
       setUser(result.user);
     } catch (reason) {
       setError(messageOf(reason, "Unable to sign in."));
@@ -256,7 +261,7 @@ export default function CanteenApp() {
   async function signOut() {
     try {
       await foodApi("/logout", { method: "POST" });
-      localStorage.removeItem("midnight-token");
+      sessionStorage.removeItem("midnight-token");
       setUser(null);
       setError("");
     } catch (reason) {
@@ -326,9 +331,11 @@ function AppShell({ user, onSignOut, authError }: { user: CanteenUser; onSignOut
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const latestRefresh = useRef(0);
+  const refreshing = useRef(false);
 
   const refresh = useCallback(async () => {
     const refreshNumber = ++latestRefresh.current;
+    refreshing.current = true;
     try {
       const dashboard = await foodApi<DashboardData>("/dashboard");
       if (user.role === "employee") {
@@ -342,16 +349,27 @@ function AppShell({ user, onSignOut, authError }: { user: CanteenUser; onSignOut
       if (refreshNumber === latestRefresh.current) {
         setError(messageOf(reason, "The canteen could not be reached. Try refreshing."));
       }
+    } finally {
+      if (refreshNumber === latestRefresh.current) refreshing.current = false;
     }
   }, [user.role]);
 
   useEffect(() => { void refresh(); }, [refresh, refreshKey]);
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    const checkVisible = () => {
+      if (document.visibilityState === "visible" && !refreshing.current) void refresh();
+    };
+    const checkAfterChange = () => { void refresh(); };
+    const interval = user.role === "customer" || user.role === "restaurant_operator" || user.role === "kitchen" ? 2000 : 5000;
+    const timer = window.setInterval(checkVisible, interval);
+    document.addEventListener("visibilitychange", checkVisible);
+    orderUpdates?.addEventListener("message", checkAfterChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkVisible);
+      orderUpdates?.removeEventListener("message", checkAfterChange);
+    };
+  }, [refresh, user.role]);
 
   const title = user.role === "customer" ? "Order a meal"
     : user.role === "employee" ? "Tonight at work"
@@ -901,6 +919,7 @@ function RestaurantHome({ data, refresh }: { data: DashboardData; refresh: () =>
   }, [orders]);
   const [dishName, setDishName] = useState("");
   const [dishDescription, setDishDescription] = useState("");
+  const [initialPortions, setInitialPortions] = useState("10");
   const [planName, setPlanName] = useState("");
   const [planMeals, setPlanMeals] = useState("5");
   const [planPrice, setPlanPrice] = useState("2499");
@@ -923,7 +942,16 @@ function RestaurantHome({ data, refresh }: { data: DashboardData; refresh: () =>
   async function saveDish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true); setError(""); setNotice("");
-    try { await foodApi("/restaurant/menu", { method: "POST", body: JSON.stringify({ name: dishName, description: dishDescription }) }); setDishName(""); setDishDescription(""); setNotice("Menu dish added."); await refresh(); }
+    try {
+      await foodApi("/restaurant/menu", {
+        method: "POST",
+        body: JSON.stringify({ name: dishName, description: dishDescription, initial_portions: Number(initialPortions) }),
+      });
+      setDishName("");
+      setDishDescription("");
+      setNotice(data.restaurant_slots?.length ? "Dish added. Stock is available at open pickup times." : "Dish added. Publish a pickup time to put it on sale.");
+      await refresh();
+    }
     catch (reason) { setError(messageOf(reason, "Could not save this dish.")); } finally { setBusy(false); }
   }
   async function savePlan(event: FormEvent<HTMLFormElement>) {
@@ -957,20 +985,23 @@ function RestaurantHome({ data, refresh }: { data: DashboardData; refresh: () =>
     catch (reason) { setError(messageOf(reason, "Could not update this pass.")); } finally { setBusy(false); }
   }
   async function advance(order: RestaurantOrder) {
-    const next: Record<string, string> = { booked: "packing", packing: "ready", ready: "dispatched", dispatched: "delivered" };
+    const next: Record<string, string> = { booked: "ready", packing: "ready", ready: "dispatched", dispatched: "delivered" };
     if (!next[order.status]) return;
+    setBusy(true);
+    setError("");
     try { await foodApi(`/kitchen/bookings/${order.id}/status`, { method: "POST", body: JSON.stringify({ status: next[order.status] }) }); await refresh(); }
     catch (reason) { setError(messageOf(reason, "Could not update pickup status.")); }
+    finally { setBusy(false); }
   }
   const serviceSlots = data.restaurant_slots ?? [];
   return <div className="mc-content">
     <div className="mc-channel-banner"><span className="mc-channel-icon">✦</span><div><strong>{restaurant.name}</strong><span>Restaurant owner workspace · pickup at {restaurant.pickup_location}</span></div><span className="mc-state state-ready">Your restaurant</span></div>
     {error && <p className="mc-alert mc-error" role="alert">{error}</p>}{notice && <p className="mc-alert mc-success" role="status">{notice}</p>}
     <SectionHeading kicker="YOUR KITCHEN" title="Restaurant orders" trailing={`${orders.length} active pickups`} />
-    {orders.length === 0 ? <EmptyState title="No restaurant pickups yet" message="Your bookings will appear here, grouped by pickup time and dish." /> : <div className="mc-pack-groups">{orderGroups.map(([key, group]) => { const order = group[0]; const next: Record<string, string> = { booked: "Start preparing", packing: "Mark ready", ready: "Hand to rider", dispatched: "Mark delivered" }; return <article className="mc-pack-group" key={key}><div className="mc-pack-heading"><span className="mc-channel-tag restaurant">CUSTOMER ORDERS</span><span>{dateTime(order.service_at)} IST</span></div><h2>{order.dish_name}</h2><div className="mc-pack-location">{order.location} · {group.length} order{group.length === 1 ? "" : "s"}</div><div className="mc-pack-names">{group.map((item) => <div key={item.id}><span>{item.customer_name}<br /><small className={`mc-state state-${item.status}`}>{statusText(item.status)}</small></span><span className="mc-stock-count">{item.quantity} · {item.available_portions} portions left</span>{next[item.status] && <button className="mc-button mc-small mc-amber" disabled={busy} onClick={() => void advance(item)}>{next[item.status]}</button>}</div>)}</div></article>; })}</div>}
+    {orders.length === 0 ? <EmptyState title="No restaurant pickups yet" message="Your bookings will appear here, grouped by pickup time and dish." /> : <div className="mc-pack-groups">{orderGroups.map(([key, group]) => { const order = group[0]; const next: Record<string, string> = { booked: "Mark ready", packing: "Mark ready", ready: "Hand to rider", dispatched: "Mark delivered" }; return <article className="mc-pack-group" key={key}><div className="mc-pack-heading"><span className="mc-channel-tag restaurant">CUSTOMER ORDERS</span><span>{dateTime(order.service_at)} IST</span></div><h2>{order.dish_name}</h2><div className="mc-pack-location">{order.location} · {group.length} order{group.length === 1 ? "" : "s"}</div><div className="mc-pack-names">{group.map((item) => <div key={item.id}><span>{item.customer_name}<br /><small className={`mc-state state-${item.status}`}>{statusText(item.status)}</small></span><span className="mc-stock-count">{item.quantity} · {item.available_portions} portions left</span>{next[item.status] && <button className="mc-button mc-small mc-amber" disabled={busy} onClick={() => void advance(item)}>{next[item.status]}</button>}</div>)}</div></article>; })}</div>}
     {data.workplace_packing_list && <KitchenHome data={{ ...data, packing_list: data.workplace_packing_list }} refresh={refresh} />}
     <details className="mc-settings"><summary>Kitchen settings</summary>
-    <div className="mc-owner-grid"><section className="mc-owner-card"><SectionHeading kicker="YOUR MENU" title="Dishes" />{(data.dishes ?? []).map((dish) => <div className="mc-owner-list-row" key={dish.id}><span><strong>{dish.name}</strong><small>{dish.description}</small></span><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void toggleDish(dish.id, !dish.active)}>{dish.active ? "Hide dish" : "Make live"}</button></div>)}<form className="mc-owner-form" onSubmit={(event) => void saveDish(event)}><label>Dish name<input value={dishName} onChange={(event) => setDishName(event.target.value)} required maxLength={120} /></label><label>Description<input value={dishDescription} onChange={(event) => setDishDescription(event.target.value)} /></label><button className="mc-button mc-amber" disabled={busy}>Add dish</button></form></section>
+    <div className="mc-owner-grid"><section className="mc-owner-card"><SectionHeading kicker="YOUR MENU" title="Dishes" />{(data.dishes ?? []).map((dish) => <div className="mc-owner-list-row" key={dish.id}><span><strong>{dish.name}</strong><small>{dish.description}</small></span><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void toggleDish(dish.id, !dish.active)}>{dish.active ? "Hide dish" : "Make live"}</button></div>)}<form className="mc-owner-form" onSubmit={(event) => void saveDish(event)}><label>Dish name<input value={dishName} onChange={(event) => setDishName(event.target.value)} required maxLength={120} /></label><label>Description<input value={dishDescription} onChange={(event) => setDishDescription(event.target.value)} /></label><label>Portions per open pickup<input type="number" min={1} max={500} value={initialPortions} onChange={(event) => setInitialPortions(event.target.value)} required /></label><button className="mc-button mc-amber" disabled={busy}>Add dish</button></form></section>
       <section className="mc-owner-card"><SectionHeading kicker="SELL A PASS" title="Restaurant plans" />{(data.plans ?? []).map((plan) => <div className="mc-owner-list-row" key={plan.id}><span><strong>{plan.name}</strong><small>{plan.included_meals} meals · {plan.validity_days} days</small></span><span className="mc-owner-price">{money(plan.price_cents)}</span><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void togglePlan(plan.id, !plan.active)}>{plan.active ? "Unpublish" : "Publish"}</button></div>)}<form className="mc-owner-form" onSubmit={(event) => void savePlan(event)}><label>Pass name<input value={planName} onChange={(event) => setPlanName(event.target.value)} required /></label><div className="mc-form-pair"><label>Meals<input type="number" min={1} value={planMeals} onChange={(event) => setPlanMeals(event.target.value)} required /></label><label>Price (₹)<input type="number" min={1} value={planPrice} onChange={(event) => setPlanPrice(event.target.value)} required /></label><label>Validity (days)<input type="number" min={1} value={planValidity} onChange={(event) => setPlanValidity(event.target.value)} required /></label></div><button className="mc-button mc-amber" disabled={busy}>Publish new pass</button></form></section></div>
     <div className="mc-owner-grid"><section className="mc-owner-card"><SectionHeading kicker="ADD A PICKUP" title="Publish a service slot" /><form className="mc-owner-form" onSubmit={(event) => void publishSlot(event)}><label>Shift starting date<input type="date" value={shiftDate} onChange={(event) => setShiftDate(event.target.value)} required /></label><label>Pickup break time<input type="time" value={serviceTime} onChange={(event) => setServiceTime(event.target.value)} required /><small>A Saturday 1:00 AM break can belong to Friday’s shift.</small></label><div className="mc-form-pair"><label>Break capacity<input type="number" min={1} value={capacity} onChange={(event) => setCapacity(event.target.value)} required /></label><label>Portions per dish<input type="number" min={1} value={stockPerDish} onChange={(event) => setStockPerDish(event.target.value)} required /></label></div><button className="mc-button mc-amber" disabled={busy}>Publish pickup slot</button></form></section>
       <section className="mc-owner-card"><SectionHeading kicker="PORTIONS PER SERVICE" title="Pickup stock" />{serviceSlots.length === 0 ? <p className="mc-muted-copy">Publish a service slot to set portions for each live dish.</p> : serviceSlots.map((slot) => <div className="mc-stock-row" key={`${slot.id}-${slot.dish_id}`}><div><strong>{slot.dish_name}</strong><small>{dateTime(slot.service_at)} · {slot.location} · {slot.available_portions} remaining</small></div><label>Set portions<input type="number" min={0} aria-label={`${slot.dish_name} portions for ${dateTime(slot.service_at)}`} value={stock[`${slot.id}-${slot.dish_id}`] ?? String(slot.available_portions)} onChange={(event) => setStock((current) => ({ ...current, [`${slot.id}-${slot.dish_id}`]: event.target.value }))} /></label><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void updateStock(slot.id, slot.dish_id)}>Save</button></div>)}</section></div>

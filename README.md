@@ -68,7 +68,11 @@ Open **http://localhost:5173**. Vite forwards `/api` requests to the local API a
 
 The two breaks belong to the same Friday shift even though one occurs after midnight. Payments are simulated; no card details or real payment provider are used.
 
-Choose an available item, the quantity, and an offered pickup time. Pickup times show how many portions are left for that item. An order deducts one portion and one pass credit per meal, and eligible cancellations restore both. Customer and kitchen dashboards refresh every five seconds while visible.
+Choose an available item, the quantity, and an offered pickup time. Pickup times show how many portions are left for that item. An order deducts one portion and one pass credit per meal, and eligible cancellations restore both.
+
+The Kitchen sees orders grouped by pickup time and dish. **Mark ready** and **Hand to rider** update the customer's order status. Customer and Kitchen tabs in the same browser notify each other after changes. Visible dashboards on other devices check every two seconds. Sign in to the two roles in separate tabs.
+
+When adding a dish, enter **Portions per open pickup**. Customers can order it at existing open pickup times. If the kitchen has no upcoming pickup times, publish one in **Kitchen settings**.
 
 In **Kitchen availability**, the Coordinator can close or reopen a kitchen for new orders or mark a dish sold out across its pickup times. Previously placed orders stay on the packing list.
 

@@ -31,6 +31,12 @@ class KitchenCreateRequest(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class RestaurantDishRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    initial_portions: int = Field(default=0, ge=0, le=500)
+
+
 class KitchenAvailabilityRequest(BaseModel):
     closed: bool
 
@@ -988,9 +994,15 @@ def change_kitchen_status(
         if booking["channel"] == "workplace"
         else {"booked": "packing", "packing": "ready", "ready": "dispatched", "dispatched": "delivered"}
     )
-    if workflow.get(booking["status"]) != payload.status:
+    ready_without_preparing = booking["channel"] == "restaurant" and booking["status"] == "booked" and payload.status == "ready"
+    if workflow.get(booking["status"]) != payload.status and not ready_without_preparing:
         raise HTTPException(status_code=409, detail=f"Cannot move from {booking['status']} to {payload.status}.")
-    connection.execute("UPDATE meal_bookings SET status = ? WHERE id = ?", (payload.status, booking_id))
+    updated = connection.execute(
+        "UPDATE meal_bookings SET status = ? WHERE id = ? AND status = ?",
+        (payload.status, booking_id, booking["status"]),
+    )
+    if updated.rowcount != 1:
+        _fail(connection, HTTPException(409, "This order changed. Check the latest status before updating it."))
     connection.commit()
     return {"booking": _booking_detail(connection, booking_id)}
 
@@ -1396,32 +1408,34 @@ def restaurant_dashboard(
 
 @router.post("/restaurant/menu")
 def add_restaurant_dish(
-    payload: dict[str, str],
+    payload: RestaurantDishRequest,
     user: dict[str, Any] = Depends(current_canteen_user),
     connection: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     _require_role(user, "restaurant_operator")
-    name = payload.get("name", "").strip()
-    if not name or len(name) > 120:
+    name = payload.name.strip()
+    if not name:
         raise HTTPException(status_code=422, detail="Enter a dish name up to 120 characters.")
     cursor = connection.execute(
         """
         INSERT INTO menu_dishes(channel, restaurant_id, name, description)
         VALUES ('restaurant', ?, ?, ?)
         """,
-        (user["restaurant_id"], name, payload.get("description", "").strip()),
+        (user["restaurant_id"], name, payload.description.strip()),
     )
+    dish_id = cursor.lastrowid
     connection.execute(
         """
         INSERT OR IGNORE INTO slot_stock(slot_id, dish_id, available_portions)
-        SELECT s.id, ?, 0 FROM service_slots s
+        SELECT s.id, ?, ? FROM service_slots s
         JOIN meal_shifts sh ON sh.id = s.shift_id
         WHERE sh.channel = 'restaurant' AND sh.restaurant_id = ?
+          AND s.locked_at IS NULL AND s.cutoff_at > ?
         """,
-        (cursor.lastrowid, user["restaurant_id"]),
+        (dish_id, payload.initial_portions, user["restaurant_id"], now_ist(connection).isoformat()),
     )
     connection.commit()
-    return {"id": cursor.lastrowid, "name": name}
+    return {"id": dish_id, "name": name}
 
 
 @router.patch("/restaurant/menu/{dish_id}")

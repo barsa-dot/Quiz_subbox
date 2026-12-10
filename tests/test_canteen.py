@@ -263,11 +263,20 @@ def test_restaurant_kitchen_status_updates_customer_from_ready_to_rider_delivery
     restaurant, plan = restaurant_plan(1)
     buy_pass(customer, plan["id"])
     operator = sign_in("copper@midnight.test", "restaurant123")
+    new_dish = client.post(
+        "/api/canteen/restaurant/menu",
+        headers=operator,
+        json={"name": "Tomato wrap", "initial_portions": 4},
+    )
+    assert new_dish.status_code == 200, new_dish.text
+    updated_catalog = client.get("/api/canteen/dashboard", headers=customer).json()["restaurant_catalog"]
+    kitchen = next(item for item in updated_catalog if item["id"] == 1)
+    assert next(dish for dish in kitchen["slots"][0]["dishes"] if dish["id"] == new_dish.json()["id"])["remaining"] == 4
 
     pickup = client.post(
         "/api/canteen/bookings",
         headers=customer,
-        json={"slot_id": restaurant["slots"][0]["id"], "dish_id": restaurant["dishes"][0]["id"]},
+        json={"slot_id": restaurant["slots"][0]["id"], "dish_id": new_dish.json()["id"]},
     ).json()["booking"]
     for status in ("packing", "ready"):
         response = client.post(
@@ -289,7 +298,7 @@ def test_restaurant_kitchen_status_updates_customer_from_ready_to_rider_delivery
         headers=customer,
         json={"slot_id": restaurant["slots"][2]["id"], "dish_id": restaurant["dishes"][0]["id"]},
     ).json()["booking"]
-    for status in ("packing", "ready", "dispatched"):
+    for status in ("ready", "dispatched"):
         response = client.post(
             f"/api/canteen/kitchen/bookings/{delivery['id']}/status",
             headers=operator,
