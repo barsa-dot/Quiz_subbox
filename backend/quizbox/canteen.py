@@ -839,10 +839,13 @@ def collect_booking(
     ).fetchone()
     if row is None:
         _fail(connection, HTTPException(status_code=404, detail="Restaurant pickup not found."))
-    if row["status"] == "collected":
+    if row["status"] in ("collected", "delivered"):
         connection.commit()
     elif row["status"] != "ready":
-        _fail(connection, HTTPException(status_code=409, detail="Your meal must be marked ready before collection."))
+        if row["status"] != "dispatched":
+            _fail(connection, HTTPException(status_code=409, detail="Your meal must be ready or with the rider before confirming receipt."))
+        connection.execute("UPDATE meal_bookings SET status = 'delivered' WHERE id = ?", (booking_id,))
+        connection.commit()
     else:
         connection.execute("UPDATE meal_bookings SET status = 'collected' WHERE id = ?", (booking_id,))
         connection.commit()
@@ -983,7 +986,7 @@ def change_kitchen_status(
     workflow = (
         {"booked": "packing", "packing": "dispatched", "dispatched": "delivered"}
         if booking["channel"] == "workplace"
-        else {"booked": "packing", "packing": "ready", "ready": "collected"}
+        else {"booked": "packing", "packing": "ready", "ready": "dispatched", "dispatched": "delivered"}
     )
     if workflow.get(booking["status"]) != payload.status:
         raise HTTPException(status_code=409, detail=f"Cannot move from {booking['status']} to {payload.status}.")

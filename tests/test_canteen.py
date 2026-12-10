@@ -258,6 +258,53 @@ def test_personal_pass_payment_booking_reschedule_cancel_and_retry_are_idempoten
     assert duplicate_cancel.json()["replayed"] is True
 
 
+def test_restaurant_kitchen_status_updates_customer_from_ready_to_rider_delivery() -> None:
+    customer = sign_in("customer@midnight.test", "customer123")
+    restaurant, plan = restaurant_plan(1)
+    buy_pass(customer, plan["id"])
+    operator = sign_in("copper@midnight.test", "restaurant123")
+
+    pickup = client.post(
+        "/api/canteen/bookings",
+        headers=customer,
+        json={"slot_id": restaurant["slots"][0]["id"], "dish_id": restaurant["dishes"][0]["id"]},
+    ).json()["booking"]
+    for status in ("packing", "ready"):
+        response = client.post(
+            f"/api/canteen/kitchen/bookings/{pickup['id']}/status",
+            headers=operator,
+            json={"status": status},
+        )
+        assert response.status_code == 200, response.text
+        visible = client.get("/api/canteen/dashboard", headers=customer).json()
+        assert next(item for item in visible["bookings"] if item["id"] == pickup["id"])["status"] == status
+    collected = client.post(
+        f"/api/canteen/bookings/{pickup['id']}/collect", headers=customer
+    )
+    assert collected.status_code == 200
+    assert collected.json()["booking"]["status"] == "collected"
+
+    delivery = client.post(
+        "/api/canteen/bookings",
+        headers=customer,
+        json={"slot_id": restaurant["slots"][2]["id"], "dish_id": restaurant["dishes"][0]["id"]},
+    ).json()["booking"]
+    for status in ("packing", "ready", "dispatched"):
+        response = client.post(
+            f"/api/canteen/kitchen/bookings/{delivery['id']}/status",
+            headers=operator,
+            json={"status": status},
+        )
+        assert response.status_code == 200, response.text
+    visible = client.get("/api/canteen/dashboard", headers=customer).json()
+    assert next(item for item in visible["bookings"] if item["id"] == delivery["id"])["status"] == "dispatched"
+    delivered = client.post(
+        f"/api/canteen/bookings/{delivery['id']}/collect", headers=customer
+    )
+    assert delivered.status_code == 200
+    assert delivered.json()["booking"]["status"] == "delivered"
+
+
 def test_active_pass_rejects_another_restaurant_and_expired_pass() -> None:
     customer = sign_in("customer@midnight.test", "customer123")
     copper, _ = restaurant_plan(1)

@@ -347,12 +347,11 @@ function AppShell({ user, onSignOut, authError }: { user: CanteenUser; onSignOut
 
   useEffect(() => { void refresh(); }, [refresh, refreshKey]);
   useEffect(() => {
-    if (user.role !== "customer") return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
-    }, 20_000);
+    }, 5000);
     return () => window.clearInterval(timer);
-  }, [refresh, user.role]);
+  }, [refresh]);
 
   const title = user.role === "customer" ? "Order a meal"
     : user.role === "employee" ? "Tonight at work"
@@ -544,7 +543,9 @@ function CustomerBookings({ bookings, catalog, refresh }: { bookings: Booking[];
         setNotice("Pickup time changed. Your meal credit was not used again.");
       } else if (operation === "collect") {
         await foodApi(`/bookings/${booking.id}/collect`, { method: "POST" });
-        setNotice("Enjoy your meal. Pickup marked collected.");
+        setNotice(booking.status === "dispatched"
+          ? "Delivery confirmed. Enjoy your meal."
+          : "Enjoy your meal. Pickup marked collected.");
       }
       await refresh();
     } catch (reason) {
@@ -567,10 +568,11 @@ function CustomerBookings({ bookings, catalog, refresh }: { bookings: Booking[];
         return (
           <article className="mc-booking-row" key={booking.id}>
             <div className="mc-booking-date">{dateTime(booking.service_at).split(",").slice(1).join(",").trim()}</div>
-            <div className="mc-booking-info"><strong>{booking.quantity} × {booking.dish_name}</strong><span>{booking.restaurant_name} · {booking.location}</span><small>Pickup at {dateTime(booking.service_at)} IST</small></div>
+            <div className="mc-booking-info"><strong>{booking.quantity} × {booking.dish_name}</strong><span>{booking.restaurant_name} · {booking.location}</span><small>Pickup at {dateTime(booking.service_at)} IST</small><small className="mc-order-status-copy" role="status">{orderStatusMessage(booking.status)}</small></div>
             <span className={`mc-state state-${booking.status}`}>{statusText(booking.status)}</span>
             <div className="mc-booking-actions">
               {booking.status === "ready" && <button className="mc-button mc-amber" disabled={busyId === booking.id} onClick={() => void mutate(booking, "collect")}>Mark collected</button>}
+              {booking.status === "dispatched" && <button className="mc-button mc-amber" disabled={busyId === booking.id} onClick={() => void mutate(booking, "collect")}>Mark received</button>}
               {booking.status === "booked" && slots.length > 0 && <label className="mc-move-label">Move to<select aria-label={`Move booking ${booking.id} to another time`} disabled={busyId === booking.id} value="" onChange={(event) => { if (event.target.value) void mutate(booking, "move", Number(event.target.value)); }}><option value="">Choose break…</option>{slots.map((slot) => <option value={slot.id} key={slot.id}>{dateTime(slot.service_at)} · {slot.location}</option>)}</select></label>}
               {booking.status === "booked" && <button className="mc-link-danger" disabled={busyId === booking.id} onClick={() => void mutate(booking, "cancel")}>Cancel before cutoff</button>}
             </div>
@@ -888,6 +890,15 @@ function KitchenHome({ data, refresh }: { data: DashboardData; refresh: () => Pr
 
 function RestaurantHome({ data, refresh }: { data: DashboardData; refresh: () => Promise<void> }) {
   const restaurant = data.restaurant;
+  const orders = data.orders ?? [];
+  const orderGroups = useMemo(() => {
+    const groups = new Map<string, RestaurantOrder[]>();
+    for (const order of orders) {
+      const key = `${order.service_at}|${order.location}|${order.dish_name}`;
+      groups.set(key, [...(groups.get(key) ?? []), order]);
+    }
+    return [...groups.entries()];
+  }, [orders]);
   const [dishName, setDishName] = useState("");
   const [dishDescription, setDishDescription] = useState("");
   const [planName, setPlanName] = useState("");
@@ -946,18 +957,17 @@ function RestaurantHome({ data, refresh }: { data: DashboardData; refresh: () =>
     catch (reason) { setError(messageOf(reason, "Could not update this pass.")); } finally { setBusy(false); }
   }
   async function advance(order: RestaurantOrder) {
-    const next: Record<string, string> = { booked: "packing", packing: "ready" };
+    const next: Record<string, string> = { booked: "packing", packing: "ready", ready: "dispatched", dispatched: "delivered" };
     if (!next[order.status]) return;
     try { await foodApi(`/kitchen/bookings/${order.id}/status`, { method: "POST", body: JSON.stringify({ status: next[order.status] }) }); await refresh(); }
     catch (reason) { setError(messageOf(reason, "Could not update pickup status.")); }
   }
-  const orders = data.orders ?? [];
   const serviceSlots = data.restaurant_slots ?? [];
   return <div className="mc-content">
     <div className="mc-channel-banner"><span className="mc-channel-icon">✦</span><div><strong>{restaurant.name}</strong><span>Restaurant owner workspace · pickup at {restaurant.pickup_location}</span></div><span className="mc-state state-ready">Your restaurant</span></div>
     {error && <p className="mc-alert mc-error" role="alert">{error}</p>}{notice && <p className="mc-alert mc-success" role="status">{notice}</p>}
     <SectionHeading kicker="YOUR KITCHEN" title="Restaurant orders" trailing={`${orders.length} active pickups`} />
-    {orders.length === 0 ? <EmptyState title="No restaurant pickups yet" message="Your bookings will appear here, grouped by pickup time and dish." /> : <div className="mc-pack-groups">{orders.map((order) => <article className="mc-order-row" key={order.id}><div><span className="mc-channel-tag restaurant">PERSONAL PICKUP</span><h2>{order.quantity} × {order.dish_name}</h2><strong>{order.customer_name}</strong><p>{dateTime(order.service_at)} IST · {order.location}</p><span className={`mc-state state-${order.status}`}>{statusText(order.status)}</span></div><div><span className="mc-stock-count">{order.available_portions} portions left</span>{order.status !== "ready" && order.status !== "collected" && <button className="mc-button mc-amber" onClick={() => void advance(order)}>{order.status === "booked" ? "Start packing" : "Mark ready"}</button>}</div></article>)}</div>}
+    {orders.length === 0 ? <EmptyState title="No restaurant pickups yet" message="Your bookings will appear here, grouped by pickup time and dish." /> : <div className="mc-pack-groups">{orderGroups.map(([key, group]) => { const order = group[0]; const next: Record<string, string> = { booked: "Start preparing", packing: "Mark ready", ready: "Hand to rider", dispatched: "Mark delivered" }; return <article className="mc-pack-group" key={key}><div className="mc-pack-heading"><span className="mc-channel-tag restaurant">CUSTOMER ORDERS</span><span>{dateTime(order.service_at)} IST</span></div><h2>{order.dish_name}</h2><div className="mc-pack-location">{order.location} · {group.length} order{group.length === 1 ? "" : "s"}</div><div className="mc-pack-names">{group.map((item) => <div key={item.id}><span>{item.customer_name}<br /><small className={`mc-state state-${item.status}`}>{statusText(item.status)}</small></span><span className="mc-stock-count">{item.quantity} · {item.available_portions} portions left</span>{next[item.status] && <button className="mc-button mc-small mc-amber" disabled={busy} onClick={() => void advance(item)}>{next[item.status]}</button>}</div>)}</div></article>; })}</div>}
     {data.workplace_packing_list && <KitchenHome data={{ ...data, packing_list: data.workplace_packing_list }} refresh={refresh} />}
     <details className="mc-settings"><summary>Kitchen settings</summary>
     <div className="mc-owner-grid"><section className="mc-owner-card"><SectionHeading kicker="YOUR MENU" title="Dishes" />{(data.dishes ?? []).map((dish) => <div className="mc-owner-list-row" key={dish.id}><span><strong>{dish.name}</strong><small>{dish.description}</small></span><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void toggleDish(dish.id, !dish.active)}>{dish.active ? "Hide dish" : "Make live"}</button></div>)}<form className="mc-owner-form" onSubmit={(event) => void saveDish(event)}><label>Dish name<input value={dishName} onChange={(event) => setDishName(event.target.value)} required maxLength={120} /></label><label>Description<input value={dishDescription} onChange={(event) => setDishDescription(event.target.value)} /></label><button className="mc-button mc-amber" disabled={busy}>Add dish</button></form></section>
@@ -977,5 +987,27 @@ function EmptyState({ title, message }: { title: string; message: string }) {
 }
 
 function statusText(status: string): string {
-  return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const labels: Record<string, string> = {
+    booked: "Order received",
+    packing: "Preparing",
+    ready: "Ready for pickup",
+    dispatched: "With rider",
+    delivered: "Delivered",
+    collected: "Collected",
+    cancelled: "Cancelled",
+  };
+  return labels[status] ?? status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function orderStatusMessage(status: string): string {
+  const messages: Record<string, string> = {
+    booked: "Order confirmed. The kitchen will prepare it for this break.",
+    packing: "The kitchen is preparing your order.",
+    ready: "Your meal is ready at the restaurant pickup counter.",
+    dispatched: "Your order is with the rider.",
+    delivered: "Your order has been delivered.",
+    collected: "Pickup confirmed. Enjoy your meal.",
+    cancelled: "This booking was cancelled.",
+  };
+  return messages[status] ?? statusText(status);
 }

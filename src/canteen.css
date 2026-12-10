@@ -159,6 +159,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .mc-booking-info { display: grid; gap: 4px; min-width: 0; }
 .mc-booking-info strong { overflow: hidden; color: #27344a; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .mc-booking-info span, .mc-booking-info small { overflow: hidden; color: #777f89; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.mc-booking-info .mc-order-status-copy { overflow-wrap: anywhere; white-space: normal; }
 .mc-booking-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .mc-move-label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mc-move-label select { min-height: 34px; padding: 6px 8px; font-size: 10px; }

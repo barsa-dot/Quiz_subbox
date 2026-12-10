@@ -64,11 +64,11 @@ Open **http://localhost:5173**. Vite forwards `/api` requests to the local API a
 2. Open the Copper Kettle Kitchen menu and check the five-meal price and pickup address.
 3. Buy a pass; the simulated receipt and five-credit balance appear on the customer dashboard.
 4. Reserve a dish for Friday at 11 PM. The balance becomes four. Move the same booking to Saturday at 1 AM; it stays at four. Cancel before the two-hour cutoff; the balance returns to five.
-5. To see the restaurant fulfil the order, sign in as `copper@midnight.test` / `restaurant123`, advance the order from booked to packing to ready, then return to the customer account and mark it collected.
+5. To see the restaurant fulfil the order, sign in as `copper@midnight.test` / `restaurant123` and advance it from **Start preparing** to **Mark ready** to **Hand to rider**. The customer dashboard updates automatically while open and shows **Preparing**, **Ready for pickup**, and **With rider**. The customer can confirm receipt with **Mark received**; for counter pickup, use **Mark collected** while the order is ready instead.
 
 The two breaks belong to the same Friday shift even though one occurs after midnight. Payments are simulated; no card details or real payment provider are used.
 
-Choose an available item, the quantity, and an offered pickup time. Pickup times show how many portions are left for that item. An order deducts one portion and one pass credit per meal, and eligible cancellations restore both. Availability refreshes every 20 seconds while the customer page is visible.
+Choose an available item, the quantity, and an offered pickup time. Pickup times show how many portions are left for that item. An order deducts one portion and one pass credit per meal, and eligible cancellations restore both. Customer and kitchen dashboards refresh every five seconds while visible.
 
 In **Kitchen availability**, the Coordinator can close or reopen a kitchen for new orders or mark a dish sold out across its pickup times. Previously placed orders stay on the packing list.
 
