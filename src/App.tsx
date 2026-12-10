@@ -4,7 +4,25 @@ import { api, type Role, type User } from "./api";
 type StudentSummary = { student: { name: string; roll_number: string }; section: string; weeks: unknown[] };
 type RosterStudent = { id: number; full_name: string; roll_number: string };
 type TeacherRoster = { section: string; students: RosterStudent[] };
-type AdminSummary = { department: string; subscription: { status: string; sections: string[] } };
+type AdminSubscription = {
+  id?: number;
+  status: string;
+  plan_name?: string;
+  amount_cents?: number;
+  activated_at?: string | null;
+};
+type AdminReceipt = {
+  receipt_number: string;
+  amount_cents: number;
+  payment_method: string;
+  paid_at: string;
+};
+type AdminSummary = {
+  department: string;
+  subscription: AdminSubscription;
+  receipt: AdminReceipt | null;
+  sections: { id: number; name: string }[];
+};
 
 const demoAccounts: Record<Role, { username: string; password: string }> = {
   student: { username: "anaya@quizbox.test", password: "student123" },
@@ -195,15 +213,226 @@ function TeacherHome({ data }: { data: TeacherRoster }) {
         {students.map((student) => <tr key={student.id}><td><span className="student-name">{student.full_name}</span></td><td>{student.roll_number}</td><td><span className="status-pill status-upcoming">Cycle not started</span></td><td className="grade-muted">—</td></tr>)}
         {students.length === 0 && <tr><td colSpan={4} className="empty-cell">No students match “{search}”. Try a name or roll number.</td></tr>}
       </tbody></table></div>
+      <ScheduleBuilder />
     </section>
   );
 }
 
 function AdminHome({ data }: { data: AdminSummary }) {
+  const [current, setCurrent] = useState(data);
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function choosePack() {
+    setBusy(true);
+    setError("");
+    try {
+      const pending = await api<{ id: number; status: string }>("/admin/subscription", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setPendingId(pending.id);
+      setCurrent({ ...current, subscription: { id: pending.id, status: "pending", plan_name: "Digital Weekly Quiz Pack · Five Weeks" } });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not select the pack.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pay() {
+    if (!pendingId) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/admin/subscriptions/${pendingId}/simulate-payment`, { method: "POST" });
+      const latest = await api<AdminSummary>("/admin/dashboard");
+      setCurrent(latest);
+      setPendingId(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "The simulated payment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const active = current.subscription.status === "active";
+  const pending = current.subscription.status === "pending";
   return (
     <section className="admin-layout">
-      <div className="hero-card admin-card"><p className="eyebrow">DIGITAL QUIZ PACK</p><h2>A five-week rhythm<br />for better learning.</h2><p>Choose a pack for your department and let the weekly practice begin.</p><span className="status-pill status-upcoming">● &nbsp;No active subscription</span></div>
-      <div className="subscription-card"><p className="eyebrow">YOUR DEPARTMENT</p><h2>{data.department}</h2><p className="muted">One section is ready to get started.</p><div className="rule" /><div className="section-row"><span className="section-avatar">CS</span><span><strong>Computer Science · Year 2</strong><small>Northbridge University</small></span><span className="status-pill status-upcoming">Available</span></div><button className="button primary" disabled>Choose a pack · Coming next</button></div>
+      <div className="hero-card admin-card"><p className="eyebrow">DIGITAL QUIZ PACK</p><h2>A five-week rhythm<br />for better learning.</h2><p>One weekly pack for your department, with a clear simulated receipt.</p><span className={active ? "status-pill status-submitted" : pending ? "status-pill status-upcoming" : "status-pill status-missed"}>● &nbsp;{active ? "Subscription active" : pending ? "Payment pending" : "No active subscription"}</span></div>
+      <div className="subscription-card"><p className="eyebrow">YOUR DEPARTMENT</p><h2>{current.department}</h2><p className="muted">Choose and activate a pack for your sections.</p>
+        <div className="plan-card"><div><span className="eyebrow">FIVE-WEEK PLAN</span><strong>Digital Weekly Quiz Pack</strong><small>Five weekly MCQ quizzes · one section</small></div><strong className="price">₹2,999</strong></div>
+        {error && <p className="alert error" role="alert">{error}</p>}
+        {!active && !pending && <button className="button primary" disabled={busy} onClick={choosePack}>{busy ? "Preparing checkout…" : "Select this pack"}</button>}
+        {pending && <div className="payment-confirm"><p><strong>Demo payment</strong><br /><span className="muted">No real charge will be made. This activates the pack for your department.</span></p><button className="button primary" disabled={busy} onClick={pay}>{busy ? "Activating…" : "Confirm simulated payment"}</button></div>}
+        {active && <div className="success-panel"><span className="status-pill status-submitted">● &nbsp;Active</span><p><strong>{current.subscription.plan_name}</strong><br /><span className="muted">Serves {current.sections.length} section{current.sections.length === 1 ? "" : "s"} in this department.</span></p>
+          {current.sections.map((section) => <div className="section-row" key={section.id}><span className="section-avatar">CS</span><span><strong>{section.name}</strong><small>Northbridge University</small></span><span className="status-pill status-submitted">Included</span></div>)}
+          {current.receipt && <p className="receipt-line">Receipt <strong>{current.receipt.receipt_number}</strong> · ₹{(current.receipt.amount_cents / 100).toLocaleString("en-IN")} · {current.receipt.payment_method}</p>}
+        </div>}
+      </div>
     </section>
+  );
+}
+
+type QuizQuestionDraft = { prompt: string; topic: string; choices: string; correct_index: number; points: number };
+type QuizPackDraft = { topic: string; questions: QuizQuestionDraft[] };
+type ScheduleDate = { week: string; opens_at: string; deadline_at: string; opens_label: string; deadline_label: string };
+
+const sampleTopics = ["Data structures", "Algorithm analysis", "Relational databases", "Web fundamentals", "Operating systems"];
+const sampleQuestions = [
+  ["Which structure follows FIFO order?", "Which operation adds an item to a queue?"],
+  ["What is the time complexity of binary search?", "Which notation describes an upper asymptotic bound?"],
+  ["Which key uniquely identifies a table row?", "What does a foreign key reference?"],
+  ["Which protocol securely transfers web pages?", "Which HTML element represents the main page content?"],
+  ["Which component schedules processes?", "What is a process waiting for I/O called?"],
+];
+
+function initialPacks(): QuizPackDraft[] {
+  return sampleTopics.map((topic, index) => ({
+    topic,
+    questions: sampleQuestions[index].map((prompt) => ({
+      prompt,
+      topic,
+      choices: "Option A | Option B | Option C | Option D",
+      correct_index: 0,
+      points: 5,
+    })),
+  }));
+}
+
+function localDate(daysFromNow: number): string {
+  const value = new Date();
+  value.setDate(value.getDate() + daysFromNow);
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function ScheduleBuilder() {
+  const [setup, setSetup] = useState<{ section: { id: number; name: string }; subscription: { status: string } } | null>(null);
+  const [packs, setPacks] = useState<QuizPackDraft[]>(initialPacks);
+  const [startDate, setStartDate] = useState(localDate(1));
+  const [releaseTime, setReleaseTime] = useState("09:00");
+  const [deadlineDays, setDeadlineDays] = useState(6);
+  const [schedule, setSchedule] = useState<ScheduleDate[] | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<typeof setup>("/teacher/setup").then(setSetup).catch((reason: Error) => setError(reason.message));
+  }, []);
+
+  function updatePack(index: number, patch: Partial<QuizPackDraft>) {
+    setPacks((current) => current.map((pack, packIndex) => packIndex === index ? { ...pack, ...patch } : pack));
+    setSchedule(null);
+  }
+
+  function updateQuestion(packIndex: number, questionIndex: number, patch: Partial<QuizQuestionDraft>) {
+    setPacks((current) => current.map((pack, index) => index !== packIndex ? pack : {
+      ...pack,
+      questions: pack.questions.map((question, itemIndex) => itemIndex === questionIndex ? { ...question, ...patch } : question),
+    }));
+    setSchedule(null);
+  }
+
+  function addQuestion(packIndex: number) {
+    const topic = packs[packIndex].topic;
+    setPacks((current) => current.map((pack, index) => index !== packIndex ? pack : {
+      ...pack,
+      questions: [...pack.questions, { prompt: "", topic, choices: "Option A | Option B", correct_index: 0, points: 5 }],
+    }));
+    setSchedule(null);
+  }
+
+  async function preview() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ schedule: ScheduleDate[] }>("/teacher/cycles/preview", {
+        method: "POST",
+        body: JSON.stringify({ start_date: startDate, release_time: releaseTime, deadline_days: deadlineDays }),
+      });
+      setSchedule(result.schedule);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not preview the schedule.");
+      setSchedule(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publish() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ id: number; roster_size: number }>("/teacher/cycles", {
+        method: "POST",
+        body: JSON.stringify({
+          start_date: startDate,
+          release_time: releaseTime,
+          deadline_days: deadlineDays,
+          packs: packs.map((pack) => ({
+            topic: pack.topic,
+            questions: pack.questions.map((question) => ({
+              prompt: question.prompt,
+              topic: question.topic,
+              choices: question.choices.split("|").map((choice) => choice.trim()),
+              correct_index: question.correct_index,
+              points: question.points,
+            })),
+          })),
+        }),
+      });
+      setNotice(`Cycle #${result.id} scheduled for ${result.roster_size} enrolled students. The roster and questions are now frozen for this cycle.`);
+      setSchedule(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not create the quiz cycle.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="schedule-card">
+      <div className="section-heading"><div><p className="eyebrow">FIVE-WEEK CYCLE</p><h2>Schedule your quizzes</h2></div></div>
+      {!setup ? <p className="muted">Loading section and subscription…</p> : setup.subscription.status !== "active" ? (
+        <div className="alert info">An active department subscription is required before this section can be scheduled.</div>
+      ) : (
+        <>
+          <p className="muted schedule-intro">For <strong>{setup.section.name}</strong>. Releases use Asia/Kolkata local time; each quiz closes before the next weekly release.</p>
+          <div className="schedule-controls">
+            <label>First release date<input type="date" min={localDate(0)} value={startDate} onChange={(event) => { setStartDate(event.target.value); setSchedule(null); }} /></label>
+            <label>Release time (IST)<input type="time" value={releaseTime} onChange={(event) => { setReleaseTime(event.target.value); setSchedule(null); }} /></label>
+            <label>Quiz open for<select value={deadlineDays} onChange={(event) => { setDeadlineDays(Number(event.target.value)); setSchedule(null); }}><option value={6}>6 days</option><option value={5}>5 days</option><option value={4}>4 days</option><option value={3}>3 days</option><option value={2}>2 days</option><option value={1}>1 day</option></select></label>
+          </div>
+          <div className="pack-list">
+            {packs.map((pack, packIndex) => (
+              <details className="pack-editor" key={packIndex} open={packIndex === 0}>
+                <summary><span className="pack-week">WEEK {packIndex + 1}</span><strong>{pack.topic || "Untitled topic"}</strong><span>{pack.questions.length} questions</span></summary>
+                <label className="topic-input">Week topic<input value={pack.topic} onChange={(event) => updatePack(packIndex, { topic: event.target.value })} /></label>
+                {pack.questions.map((question, questionIndex) => (
+                  <div className="question-editor" key={questionIndex}>
+                    <div className="question-editor-title"><strong>Question {questionIndex + 1}</strong>{pack.questions.length > 1 && <button type="button" className="text-button remove-button" onClick={() => updatePack(packIndex, { questions: pack.questions.filter((_, index) => index !== questionIndex) })}>Remove</button>}</div>
+                    <label>Question text<textarea value={question.prompt} rows={2} onChange={(event) => updateQuestion(packIndex, questionIndex, { prompt: event.target.value })} /></label>
+                    <div className="question-fields"><label>Topic tag<input value={question.topic} onChange={(event) => updateQuestion(packIndex, questionIndex, { topic: event.target.value })} /></label><label>Points<input type="number" min={1} max={100} value={question.points} onChange={(event) => updateQuestion(packIndex, questionIndex, { points: Number(event.target.value) })} /></label><label>Correct choice<select value={question.correct_index} onChange={(event) => updateQuestion(packIndex, questionIndex, { correct_index: Number(event.target.value) })}>{question.choices.split("|").map((choice, index) => <option key={index} value={index}>{choice.trim() || `Choice ${index + 1}`}</option>)}</select></label></div>
+                    <label>Answer choices <span className="muted tiny">(separate choices with |)</span><input value={question.choices} onChange={(event) => updateQuestion(packIndex, questionIndex, { choices: event.target.value })} /></label>
+                  </div>
+                ))}
+                <button type="button" className="text-button add-question" onClick={() => addQuestion(packIndex)}>+ Add question</button>
+              </details>
+            ))}
+          </div>
+          {error && <p className="alert error" role="alert">{error}</p>}
+          {notice && <p className="alert success" role="status">{notice}</p>}
+          <button type="button" className="button secondary" onClick={preview} disabled={busy}>{busy ? "Checking schedule…" : "Preview all five dates"}</button>
+          {schedule && <div className="schedule-preview"><div><strong>Delivery preview</strong><span className="muted">Asia/Kolkata · weekly release</span></div><ol>{schedule.map((week) => <li key={week.week}><strong>Week {week.week}</strong><span>Opens {week.opens_label}</span><span>Deadline {week.deadline_label}</span></li>)}</ol><button type="button" className="button primary" disabled={busy} onClick={publish}>{busy ? "Scheduling…" : "Confirm and schedule cycle"}</button></div>}
+        </>
+      )}
+    </div>
   );
 }

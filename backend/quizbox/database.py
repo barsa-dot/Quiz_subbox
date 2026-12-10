@@ -60,6 +60,65 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+            CREATE TABLE IF NOT EXISTS subscriptions (
+                id INTEGER PRIMARY KEY,
+                department_id INTEGER NOT NULL REFERENCES departments(id),
+                plan_name TEXT NOT NULL,
+                amount_cents INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'cancelled')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                activated_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_subscriptions_department
+                ON subscriptions(department_id, status);
+            CREATE TABLE IF NOT EXISTS payment_receipts (
+                id INTEGER PRIMARY KEY,
+                subscription_id INTEGER NOT NULL UNIQUE REFERENCES subscriptions(id),
+                receipt_number TEXT NOT NULL UNIQUE,
+                amount_cents INTEGER NOT NULL,
+                payment_method TEXT NOT NULL,
+                paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS quiz_cycles (
+                id INTEGER PRIMARY KEY,
+                section_id INTEGER NOT NULL REFERENCES sections(id),
+                teacher_id INTEGER NOT NULL REFERENCES users(id),
+                subscription_id INTEGER NOT NULL REFERENCES subscriptions(id),
+                timezone TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_cycles_section ON quiz_cycles(section_id);
+            CREATE TABLE IF NOT EXISTS cycle_students (
+                cycle_id INTEGER NOT NULL REFERENCES quiz_cycles(id) ON DELETE CASCADE,
+                student_id INTEGER NOT NULL REFERENCES users(id),
+                roll_number TEXT NOT NULL,
+                student_name TEXT NOT NULL,
+                PRIMARY KEY(cycle_id, student_id)
+            );
+            CREATE TABLE IF NOT EXISTS quizzes (
+                id INTEGER PRIMARY KEY,
+                cycle_id INTEGER NOT NULL REFERENCES quiz_cycles(id) ON DELETE CASCADE,
+                week_number INTEGER NOT NULL CHECK(week_number BETWEEN 1 AND 5),
+                topic TEXT NOT NULL,
+                opens_at TEXT NOT NULL,
+                deadline_at TEXT NOT NULL,
+                max_points INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'scheduled'
+                    CHECK(status IN ('scheduled', 'open', 'closed')),
+                UNIQUE(cycle_id, week_number)
+            );
+            CREATE INDEX IF NOT EXISTS idx_quizzes_schedule ON quizzes(opens_at, deadline_at);
+            CREATE TABLE IF NOT EXISTS quiz_questions (
+                id INTEGER PRIMARY KEY,
+                quiz_id INTEGER NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                prompt TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                choices_json TEXT NOT NULL,
+                correct_index INTEGER NOT NULL,
+                points INTEGER NOT NULL,
+                UNIQUE(quiz_id, position)
+            );
             """
         )
 
