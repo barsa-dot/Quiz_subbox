@@ -68,7 +68,9 @@ Open **http://localhost:5173**. Vite forwards `/api` requests to the local API a
 
 The two breaks belong to the same Friday shift even though one occurs after midnight. Payments are simulated; no card details or real payment provider are used.
 
-Each pickup shows the portions still available for every dish. Sold-out dishes cannot be selected. Availability updates after reservations and cancellations and every 20 seconds while the customer page is visible. **Refresh availability** checks immediately.
+Choose an available item, the quantity, and an offered pickup time. Pickup times show how many portions are left for that item. An order deducts one portion and one pass credit per meal, and eligible cancellations restore both. Availability refreshes every 20 seconds while the customer page is visible.
+
+In **Kitchen availability**, the Coordinator can close or reopen a kitchen for new orders or mark a dish sold out across its pickup times. Previously placed orders stay on the packing list.
 
 ### Add a kitchen
 

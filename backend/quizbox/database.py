@@ -313,6 +313,7 @@ def initialize_database() -> None:
                     'booked', 'packing', 'dispatched', 'delivered', 'ready', 'collected', 'cancelled'
                 )),
                 booked_at TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
                 cancelled_at TEXT,
                 credit_restored INTEGER NOT NULL DEFAULT 0 CHECK(credit_restored IN (0, 1))
             );
@@ -339,6 +340,15 @@ def initialize_database() -> None:
                 UNIQUE(account_id, workplace_id, week_start)
             );
             """
+        )
+        migrate_booking_quantity(connection)
+
+
+def migrate_booking_quantity(connection: sqlite3.Connection) -> None:
+    columns = connection.execute("PRAGMA table_info(meal_bookings)").fetchall()
+    if not any(column["name"] == "quantity" for column in columns):
+        connection.execute(
+            "ALTER TABLE meal_bookings ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0)"
         )
 
 

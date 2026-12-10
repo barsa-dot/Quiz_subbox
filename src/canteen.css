@@ -72,7 +72,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .mc-intro { max-width: 330px; margin: 0 0 29px; color: #717984; font-size: 13px; line-height: 1.7; }
 .mc-login-form { display: grid; gap: 9px; }
 .mc-login-form label, .mc-owner-form label, .mc-move-label { color: #515b69; font-size: 11px; font-weight: 700; }
-.mc-login-form input, .mc-owner-form input, .mc-move-label select, .mc-field-label + select, .mc-team-controls select, .mc-stock-row input { min-width: 0; min-height: 43px; padding: 10px 12px; border: 1px solid #ded8cd; border-radius: 6px; background: #fffefa; color: #1e2b40; font-size: 12px; }
+.mc-login-form input, .mc-owner-form input, .mc-owner-form select, .mc-move-label select, .mc-field-label + select, .mc-team-controls select, .mc-stock-row input { min-width: 0; min-height: 43px; padding: 10px 12px; border: 1px solid #ded8cd; border-radius: 6px; background: #fffefa; color: #1e2b40; font-size: 12px; }
 .mc-login-form input { margin-bottom: 5px; }
 .mc-login-form .mc-button { min-height: 46px; margin-top: 4px; }
 .mc-demo { margin-top: 27px; padding-top: 19px; border-top: 1px solid #ece7de; }
@@ -82,11 +82,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .mc-settings { padding: 16px; border: 1px solid #e5ded2; border-radius: 12px; background: var(--paper); }
 .mc-settings > summary { cursor: pointer; font-weight: 600; }
 .mc-settings[open] > summary { margin-bottom: 16px; }
-.mc-dish-stock { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
-.mc-dish-stock button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid #e5ded2; border-radius: 6px; background: var(--paper); color: #20304a; cursor: pointer; text-align: left; }
-.mc-dish-stock button[aria-pressed="true"] { border-color: #a86d1d; background: #fff4df; }
-.mc-dish-stock button:disabled { cursor: default; background: #f3f0e9; color: #625950; }
-.mc-dish-stock small { flex-shrink: 0; }
+.mc-quick-order { max-width: 540px; display: grid; gap: 12px; }
+.mc-quick-order h2, .mc-quick-order p { margin: 0; }
 .mc-role-choice { padding: 7px 9px; border: 1px solid #e4ded3; border-radius: 20px; background: white; color: #64707e; font-size: 10px; }
 .mc-role-choice.selected { border-color: #203352; background: #edf0f5; color: #152541; font-weight: 700; }
 .mc-small-muted { color: #8c9097; font-size: 10px; }

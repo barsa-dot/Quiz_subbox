@@ -123,6 +123,52 @@ def test_coordinator_can_add_a_kitchen_with_live_portion_counts(monkeypatch) -> 
     assert restaurant_plan(kitchen_id)[0]["slots"][0]["dishes"][0]["remaining"] == 1
 
 
+def test_quantity_stock_and_coordinator_emergency_controls() -> None:
+    customer = sign_in("customer@midnight.test", "customer123")
+    coordinator = sign_in("coordinator@midnight.test", "coordinator123")
+    restaurant, plan = restaurant_plan(1)
+    first, second = restaurant["slots"][:2]
+    dish_id = first["dishes"][0]["id"]
+    with connect() as connection:
+        connection.execute(
+            "UPDATE slot_stock SET available_portions = 10 WHERE slot_id IN (?, ?) AND dish_id = ?",
+            (first["id"], second["id"], dish_id),
+        )
+    buy_pass(customer, plan["id"])
+    base = "/api/canteen/coordinator/kitchens/1"
+    availability = f"{base}/availability"
+    dish = f"{base}/dishes/{dish_id}"
+    order = {"slot_id": first["id"], "dish_id": dish_id, "quantity": 2}
+
+    assert client.patch(availability, headers=customer, json={"closed": True}).status_code == 403
+    assert client.patch(availability, headers=coordinator, json={"closed": True}).status_code == 200
+    assert restaurant_plan(1)[0]["closed"] is True
+    assert restaurant_plan(1)[0]["slots"] == []
+    assert client.post("/api/canteen/bookings", headers=customer, json=order).status_code == 409
+    assert client.patch(availability, headers=coordinator, json={"closed": False}).status_code == 200
+    assert client.patch(dish, headers=coordinator, json={"available": False}).status_code == 200
+    assert all(d["id"] != dish_id for d in restaurant_plan(1)[0]["dishes"])
+    assert client.post("/api/canteen/bookings", headers=customer, json=order).status_code == 404
+    assert client.patch(dish, headers=coordinator, json={"available": True}).status_code == 200
+
+    def stock(index):
+        return next(d["remaining"] for d in restaurant_plan(1)[0]["slots"][index]["dishes"] if d["id"] == dish_id)
+
+    booked = client.post("/api/canteen/bookings", headers=customer, json=order)
+    assert booked.status_code == 201, booked.text
+    assert booked.json()["remaining_meals"] == 3
+    assert booked.json()["booking"]["quantity"] == 2
+    assert stock(0) == 8
+    booking_url = f"/api/canteen/bookings/{booked.json()['booking']['id']}"
+    moved = client.post(f"{booking_url}/reschedule", headers=customer, json={"slot_id": second["id"]})
+    assert moved.status_code == 200, moved.text
+    assert (stock(0), stock(1)) == (10, 8)
+    assert client.patch(availability, headers=coordinator, json={"closed": True}).status_code == 200
+    assert client.post(f"{booking_url}/cancel", headers=customer).json()["remaining_meals"] == 5
+    assert client.patch(availability, headers=coordinator, json={"closed": False}).status_code == 200
+    assert stock(1) == 10
+
+
 def test_seeded_canteen_is_additive_and_restaurant_owners_are_isolated() -> None:
     with connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 7

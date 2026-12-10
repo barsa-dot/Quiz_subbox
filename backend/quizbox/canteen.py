@@ -31,6 +31,14 @@ class KitchenCreateRequest(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class KitchenAvailabilityRequest(BaseModel):
+    closed: bool
+
+
+class DishAvailabilityRequest(BaseModel):
+    available: bool
+
+
 class PurchaseRequest(BaseModel):
     plan_id: int = Field(gt=0)
     idempotency_key: str = Field(min_length=8, max_length=120)
@@ -39,6 +47,8 @@ class PurchaseRequest(BaseModel):
 class BookingRequest(BaseModel):
     slot_id: int = Field(gt=0)
     dish_id: int = Field(gt=0)
+    quantity: int = Field(default=1, gt=0, le=500)
+    quantity: int = Field(default=1, gt=0, le=500)
 
 
 class RescheduleRequest(BaseModel):
@@ -199,7 +209,7 @@ def _slot_availability(connection: sqlite3.Connection, slot_id: int, dish_id: in
     row = connection.execute(
         """
         SELECT s.capacity, st.available_portions,
-               (SELECT COUNT(*) FROM meal_bookings b
+               (SELECT COALESCE(SUM(b.quantity), 0) FROM meal_bookings b
                 WHERE b.slot_id = s.id AND b.status != 'cancelled') AS booked
         FROM service_slots s JOIN slot_stock st ON st.slot_id = s.id AND st.dish_id = ?
         WHERE s.id = ?
@@ -229,6 +239,12 @@ def _slot_record(connection: sqlite3.Connection, slot_id: int) -> sqlite3.Row:
     if row is None:
         raise HTTPException(status_code=404, detail="Service slot not found.")
     return row
+
+
+def _restaurant_closed(connection: sqlite3.Connection, restaurant_id: int) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM app_settings WHERE key = ?", (f"canteen_closed_restaurant_{restaurant_id}",)
+    ).fetchone() is not None
 
 
 def _assert_slot_open(connection: sqlite3.Connection, slot: sqlite3.Row) -> None:
@@ -275,7 +291,7 @@ def _booking_detail(connection: sqlite3.Connection, booking_id: int) -> dict[str
     row = connection.execute(
         """
         SELECT b.id, b.account_id, b.pass_id, b.shift_id, b.slot_id, b.dish_id,
-               b.channel, b.status, b.booked_at, b.cancelled_at, b.credit_restored,
+               b.channel, b.status, b.quantity, b.booked_at, b.cancelled_at, b.credit_restored,
                d.name AS dish_name, s.service_at, s.cutoff_at, s.location,
                sh.shift_date, r.name AS restaurant_name, r.pickup_location,
                w.name AS workplace_name, w.delivery_point
@@ -342,7 +358,8 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
         """
         SELECT r.id, r.name, r.description, r.pickup_location,
                mp.id AS plan_id, mp.name AS plan_name, mp.price_cents,
-               mp.included_meals, mp.validity_days
+               mp.included_meals, mp.validity_days,
+               EXISTS (SELECT 1 FROM app_settings WHERE key = 'canteen_closed_restaurant_' || r.id) AS closed
         FROM restaurants r JOIN meal_plans mp ON mp.restaurant_id = r.id
         WHERE r.owner_account_id IS NOT NULL AND mp.active = 1
           AND (r.id = COALESCE(
@@ -361,7 +378,7 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
             "SELECT id, name, description FROM menu_dishes WHERE restaurant_id = ? AND active = 1 ORDER BY name",
             (restaurant["id"],),
         ).fetchall()
-        slots = connection.execute(
+        slots = [] if restaurant["closed"] else connection.execute(
             """
             SELECT s.id, s.shift_id, s.service_at, s.cutoff_at, s.location, sh.shift_date
             FROM service_slots s JOIN meal_shifts sh ON sh.id = s.shift_id
@@ -378,7 +395,7 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
                 f"""
                 SELECT s.id AS slot_id, d.id AS id, d.name AS name,
                        MAX(0, MIN(st.available_portions, s.capacity -
-                           (SELECT COUNT(*) FROM meal_bookings b
+                           (SELECT COALESCE(SUM(b.quantity), 0) FROM meal_bookings b
                             WHERE b.slot_id = s.id AND b.status != 'cancelled'))) AS remaining
                 FROM service_slots s
                 JOIN slot_stock st ON st.slot_id = s.id
@@ -397,6 +414,7 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
             "name": restaurant["name"],
             "description": restaurant["description"],
             "pickup_location": restaurant["pickup_location"],
+            "closed": bool(restaurant["closed"]),
             "plan": {
                 "id": restaurant["plan_id"],
                 "name": restaurant["plan_name"],
@@ -460,7 +478,7 @@ def dashboard(
     if role in ("customer", "employee"):
         bookings = connection.execute(
             """
-            SELECT b.id, b.status, b.channel, b.booked_at, b.pass_id, b.slot_id, b.shift_id,
+            SELECT b.id, b.status, b.channel, b.booked_at, b.pass_id, b.slot_id, b.shift_id, b.dish_id, b.quantity,
                    d.name AS dish_name, s.service_at, s.cutoff_at, s.location, sh.shift_date,
                    r.name AS restaurant_name, r.pickup_location, w.name AS workplace_name,
                    w.delivery_point
@@ -483,6 +501,7 @@ def dashboard(
         coordinator_data = _coordinator_board(connection, user)
         result.update(coordinator_data)
         result["team_bookings"] = coordinator_data["bookings"]
+        result["kitchens"] = list(_coordinator_kitchens(connection).values())
     elif role == "kitchen":
         result["packing_list"] = _kitchen_list(connection, user)
     elif role == "restaurant_operator":
@@ -555,6 +574,8 @@ def purchase_pass(
                 (user["id"], payload.idempotency_key),
             ).fetchone()
             return {"pass": dict(previous), "receipt": dict(payment), "replayed": True}
+        if plan["channel"] == "restaurant" and _restaurant_closed(connection, plan["restaurant_id"]):
+            raise HTTPException(409, "This kitchen is temporarily closed.")
         now = now_ist(connection)
         valid_until = now + timedelta(days=plan["validity_days"])
         receipt_number = f"{receipt_prefix}-{now:%Y%m%d}-{secrets.token_hex(3).upper()}"
@@ -630,6 +651,11 @@ def create_booking(
     try:
         slot = _slot_record(connection, payload.slot_id)
         _check_account_service(user, slot)
+        quantity = payload.quantity
+        if slot["channel"] == "workplace" and quantity != 1:
+            raise HTTPException(422, "Workplace bookings are limited to one meal per person.")
+        if slot["channel"] == "restaurant" and _restaurant_closed(connection, slot["restaurant_id"]):
+            raise HTTPException(409, "This kitchen is temporarily closed.")
         _assert_slot_open(connection, slot)
         dish = connection.execute(
             "SELECT * FROM menu_dishes WHERE id = ? AND active = 1",
@@ -643,27 +669,29 @@ def create_booking(
             raise HTTPException(status_code=404, detail="That dish is not served by this meal service.")
         pass_record = _pass_for_slot(connection, user, slot)
         availability = _slot_availability(connection, slot["id"], dish["id"])
-        if availability["remaining"] <= 0:
-            raise HTTPException(status_code=409, detail="That dish is full for this break. Pick another dish or time.")
+        if quantity > availability["remaining"]:
+            raise HTTPException(409, "Not enough portions are available for this pickup.")
+        if quantity > pass_record["meal_credits"]:
+            raise HTTPException(409, "Your pass does not have enough meal credits for this quantity.")
         now = now_ist(connection).isoformat()
         cursor = connection.execute(
             """
             INSERT INTO meal_bookings(
-                account_id, pass_id, shift_id, slot_id, dish_id, channel, status, booked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'booked', ?)
+                account_id, pass_id, shift_id, slot_id, dish_id, channel, status, booked_at, quantity
+            ) VALUES (?, ?, ?, ?, ?, ?, 'booked', ?, ?)
             """,
             (
                 user["id"], pass_record["id"], slot["shift_id"], slot["id"],
-                dish["id"], slot["channel"], now,
+                dish["id"], slot["channel"], now, quantity,
             ),
         )
         stock_update = connection.execute(
-            "UPDATE slot_stock SET available_portions = available_portions - 1 WHERE slot_id = ? AND dish_id = ? AND available_portions > 0",
-            (slot["id"], dish["id"]),
+            "UPDATE slot_stock SET available_portions = available_portions - ? WHERE slot_id = ? AND dish_id = ? AND available_portions >= ?",
+            (quantity, slot["id"], dish["id"], quantity),
         )
         pass_update = connection.execute(
-            "UPDATE meal_passes SET meal_credits = meal_credits - 1 WHERE id = ? AND meal_credits > 0",
-            (pass_record["id"],),
+            "UPDATE meal_passes SET meal_credits = meal_credits - ? WHERE id = ? AND meal_credits >= ?",
+            (quantity, pass_record["id"], quantity),
         )
         if stock_update.rowcount != 1 or pass_update.rowcount != 1:
             raise HTTPException(status_code=409, detail="No meal credit or portion remains. Refresh and choose another slot.")
@@ -674,7 +702,7 @@ def create_booking(
         raise HTTPException(status_code=409, detail="You already have a meal booked for this shift.")
     except HTTPException as error:
         _fail(connection, error)
-    return {"booking": _booking_detail(connection, booking_id), "remaining_meals": pass_record["meal_credits"] - 1}
+    return {"booking": _booking_detail(connection, booking_id), "remaining_meals": pass_record["meal_credits"] - quantity}
 
 
 @router.post("/bookings/{booking_id}/reschedule")
@@ -709,19 +737,27 @@ def reschedule_booking(
         if destination["id"] == source["id"]:
             connection.commit()
             return {"booking": _booking_detail(connection, booking_id), "remaining_meals": None}
+        if destination["channel"] == "restaurant" and (
+            _restaurant_closed(connection, destination["restaurant_id"])
+            or not connection.execute(
+                "SELECT 1 FROM menu_dishes WHERE id = ? AND active = 1", (booking["dish_id"],)
+            ).fetchone()
+        ):
+            raise HTTPException(409, "This kitchen or dish is temporarily unavailable for new pickups.")
+        quantity = booking["quantity"]
         capacity = _slot_availability(connection, destination["id"], booking["dish_id"])
-        if capacity["remaining"] <= 0:
-            raise HTTPException(status_code=409, detail="That dish is full for the new break. Choose another available time.")
+        if capacity["remaining"] < quantity:
+            raise HTTPException(409, "Not enough portions are available at the new pickup time.")
         connection.execute(
-            "UPDATE slot_stock SET available_portions = available_portions + 1 WHERE slot_id = ? AND dish_id = ?",
-            (source["id"], booking["dish_id"]),
+            "UPDATE slot_stock SET available_portions = available_portions + ? WHERE slot_id = ? AND dish_id = ?",
+            (quantity, source["id"], booking["dish_id"]),
         )
         connection.execute(
             """
-            UPDATE slot_stock SET available_portions = available_portions - 1
-            WHERE slot_id = ? AND dish_id = ? AND available_portions > 0
+            UPDATE slot_stock SET available_portions = available_portions - ?
+            WHERE slot_id = ? AND dish_id = ? AND available_portions >= ?
             """,
-            (destination["id"], booking["dish_id"]),
+            (quantity, destination["id"], booking["dish_id"], quantity),
         )
         connection.execute(
             "UPDATE meal_bookings SET slot_id = ? WHERE id = ?",
@@ -773,12 +809,12 @@ def cancel_booking(
             ).fetchone()
             return {"booking": _booking_detail(connection, booking_id), "remaining_meals": pass_row["meal_credits"], "replayed": True}
         connection.execute(
-            "UPDATE meal_passes SET meal_credits = MIN(initial_meals, meal_credits + 1) WHERE id = ?",
-            (booking["pass_id"],),
+            "UPDATE meal_passes SET meal_credits = MIN(initial_meals, meal_credits + ?) WHERE id = ?",
+            (booking["quantity"], booking["pass_id"]),
         )
         connection.execute(
-            "UPDATE slot_stock SET available_portions = available_portions + 1 WHERE slot_id = ? AND dish_id = ?",
-            (booking["slot_id"], booking["dish_id"]),
+            "UPDATE slot_stock SET available_portions = available_portions + ? WHERE slot_id = ? AND dish_id = ?",
+            (booking["quantity"], booking["slot_id"], booking["dish_id"]),
         )
         connection.commit()
     except HTTPException as error:
@@ -1283,6 +1319,69 @@ def create_kitchen(
     return {"id": kitchen_id, "name": name, "email": email}
 
 
+def _coordinator_kitchens(connection: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    rows = connection.execute(
+        """
+        SELECT r.id, r.name, d.id AS dish_id, d.name AS dish_name, d.active,
+               EXISTS (SELECT 1 FROM app_settings WHERE key = 'canteen_closed_restaurant_' || r.id) AS closed
+        FROM restaurants r LEFT JOIN menu_dishes d ON d.restaurant_id = r.id
+        WHERE r.owner_account_id IS NOT NULL AND (r.id = COALESCE(
+            (SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'canteen_primary_restaurant'),
+            r.id
+        ) OR EXISTS (SELECT 1 FROM app_settings WHERE key = 'canteen_listed_restaurant_' || r.id))
+        ORDER BY r.name, d.name
+        """
+    ).fetchall()
+    kitchens: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        kitchen = kitchens.setdefault(row["id"], {
+            "id": row["id"], "name": row["name"], "closed": bool(row["closed"]), "dishes": [],
+        })
+        if row["dish_id"] is not None:
+            kitchen["dishes"].append({"id": row["dish_id"], "name": row["dish_name"], "available": bool(row["active"])})
+    return kitchens
+
+
+@router.patch("/coordinator/kitchens/{restaurant_id}/availability")
+def set_kitchen_availability(
+    restaurant_id: int,
+    payload: KitchenAvailabilityRequest,
+    user: dict[str, Any] = Depends(current_canteen_user),
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, bool]:
+    _require_role(user, "coordinator")
+    if restaurant_id not in _coordinator_kitchens(connection):
+        raise HTTPException(404, "Kitchen not found.")
+    key = f"canteen_closed_restaurant_{restaurant_id}"
+    if payload.closed:
+        connection.execute("INSERT OR IGNORE INTO app_settings(key, value) VALUES (?, '1')", (key,))
+    else:
+        connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+    connection.commit()
+    return {"closed": payload.closed}
+
+
+@router.patch("/coordinator/kitchens/{restaurant_id}/dishes/{dish_id}")
+def set_coordinator_dish_availability(
+    restaurant_id: int,
+    dish_id: int,
+    payload: DishAvailabilityRequest,
+    user: dict[str, Any] = Depends(current_canteen_user),
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, bool]:
+    _require_role(user, "coordinator")
+    if restaurant_id not in _coordinator_kitchens(connection):
+        raise HTTPException(404, "Kitchen not found.")
+    updated = connection.execute(
+        "UPDATE menu_dishes SET active = ? WHERE id = ? AND restaurant_id = ?",
+        (int(payload.available), dish_id, restaurant_id),
+    )
+    if updated.rowcount != 1:
+        raise HTTPException(404, "Kitchen dish not found.")
+    connection.commit()
+    return {"available": payload.available}
+
+
 @router.get("/restaurant/dashboard")
 def restaurant_dashboard(
     user: dict[str, Any] = Depends(current_canteen_user),
@@ -1478,6 +1577,7 @@ def seed_canteen(connection: sqlite3.Connection, reset: bool = False) -> None:
         connection.execute("DELETE FROM app_settings WHERE key = 'canteen_clock_override'")
         connection.execute("DELETE FROM app_settings WHERE key = 'canteen_primary_restaurant'")
         connection.execute("DELETE FROM app_settings WHERE key GLOB 'canteen_listed_restaurant_*'")
+        connection.execute("DELETE FROM app_settings WHERE key GLOB 'canteen_closed_restaurant_*'")
 
     connection.execute(
         "INSERT OR IGNORE INTO workplaces(id, name, delivery_point) VALUES (1, 'Harbourlight Support Centre', 'North gate reception')"
@@ -1890,7 +1990,7 @@ def _restaurant_dashboard(connection: sqlite3.Connection, user: dict[str, Any]) 
     ).fetchall()
     orders = connection.execute(
         """
-        SELECT b.id, b.status, b.booked_at, a.full_name AS customer_name,
+        SELECT b.id, b.status, b.booked_at, b.quantity, a.full_name AS customer_name,
                d.id AS dish_id, d.name AS dish_name, s.id AS slot_id,
                s.service_at, s.cutoff_at, s.location, sh.shift_date,
                st.available_portions
