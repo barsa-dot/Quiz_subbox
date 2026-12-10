@@ -3,7 +3,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / "quizbox.db"
 
@@ -13,6 +13,10 @@ def database_path() -> Path:
 
 
 def connect() -> sqlite3.Connection:
+    if url := os.environ.get("TURSO_DATABASE_URL"):
+        from .turso_database import Connection
+
+        return Connection(url, os.environ["TURSO_AUTH_TOKEN"])
     path = database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, check_same_thread=False)
@@ -24,6 +28,10 @@ def connect() -> sqlite3.Connection:
 
 
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
+    if os.environ.get("VERCEL") and not (
+        os.environ.get("TURSO_DATABASE_URL") and os.environ.get("TURSO_AUTH_TOKEN")
+    ):
+        raise HTTPException(503, "The hosted database is not configured.")
     connection = connect()
     try:
         yield connection

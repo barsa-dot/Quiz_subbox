@@ -98,12 +98,9 @@ npm.cmd run build
 
 ## Deploy on Vercel
 
-Vercel builds the React frontend. Run the FastAPI backend as a native Python web service on Render so SQLite can use a persistent disk.
+Vercel serves the React frontend and FastAPI together. Turso stores the data outside the Vercel function so bookings survive restarts.
 
-1. Push the deployment changes to your GitHub repository and import the repository into Vercel. The project uses the repository root and outputs `dist`.
-2. Create a **Python** web service on Render from the same repository. Use `pip install -r requirements.txt` as the build command and `uvicorn backend.quizbox.hosted:app --host 0.0.0.0 --port $PORT` as the start command.
-3. Attach a Render persistent disk at `/var/data` and set `QUIZBOX_DATABASE=/var/data/quizbox.db`. Set `CANTEEN_FRONTEND_ORIGIN` to your Vercel production origin, such as `https://midnight-canteen.vercel.app`. A persistent disk requires a paid Render service.
-4. Set `VITE_CANTEEN_API_ORIGIN` in Vercel to the HTTPS origin assigned by Render, such as `https://midnight-canteen-api.onrender.com`, and redeploy the frontend.
-5. For a fictional demo, run `python -m backend.quizbox.canteen_seed` in the Render service shell. Then try the Customer sign-in on the Vercel site. The API starts with an empty database, and the seed creates publicly documented demo accounts. Use fictional data for this demo.
-
-See the [Render FastAPI guide](https://render.com/docs/deploy-fastapi) and [persistent disk setup](https://render.com/docs/disks).
+1. Create a libSQL database in Turso and generate a database token.
+2. Add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to the Vercel project's Production environment variables. Leave `VITE_CANTEEN_API_ORIGIN` unset so the frontend calls the API on the same Vercel address.
+3. Set the same two variables in your local terminal, then run `python -m pip install -r requirements.txt` and `python -m backend.quizbox.canteen_seed` to create the schema and fictional demo accounts in Turso. Use a dedicated database for this demo because its account passwords are public.
+4. Redeploy in Vercel and try the Customer sign-in.
