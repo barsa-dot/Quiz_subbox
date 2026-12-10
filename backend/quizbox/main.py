@@ -15,6 +15,7 @@ from .quizzes import (
     submit_quiz,
     teacher_notifications,
     teacher_roster_data,
+    teacher_student_profile as get_teacher_student_profile,
 )
 from .security import require_role, token_digest, verify_password
 
@@ -168,17 +169,7 @@ def teacher_student_profile(
     user: dict[str, Any] = Depends(require_role("teacher")),
     connection=Depends(get_db),
 ) -> dict[str, Any]:
-    row = connection.execute(
-        """
-        SELECT id, full_name, roll_number, section_id
-        FROM users
-        WHERE id = ? AND role = 'student'
-        """,
-        (student_id,),
-    ).fetchone()
-    if row is None or row["section_id"] != user["section_id"]:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
-    return {"id": row["id"], "name": row["full_name"], "roll_number": row["roll_number"]}
+    return get_teacher_student_profile(connection, user, student_id)
 
 
 @app.get("/api/admin/dashboard")

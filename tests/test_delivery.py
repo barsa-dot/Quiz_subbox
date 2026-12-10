@@ -26,7 +26,7 @@ def sign_in(username: str, password: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {response.json()['token']}"}
 
 
-def create_cycle() -> dict:
+def create_cycle(weighted: bool = False) -> dict:
     admin = sign_in("admin@quizbox.test", "admin123")
     teacher = sign_in("teacher@quizbox.test", "teacher123")
     pending = client.post("/api/admin/subscription", headers=admin, json={}).json()
@@ -39,13 +39,16 @@ def create_cycle() -> dict:
         "packs": [
             {
                 "topic": f"Week {week} · Computing",
-                "questions": [{
-                    "prompt": f"Question {week}",
-                    "topic": "Foundations",
-                    "choices": ["One", "Two", "Three", "Four"],
-                    "correct_index": 1,
-                    "points": 10,
-                }],
+                "questions": [
+                    {
+                        "prompt": f"Week {week}, question {question_index + 1}",
+                        "topic": f"Topic {question_index + 1}",
+                        "choices": ["One", "Two", "Three", "Four"],
+                        "correct_index": 1,
+                        "points": points,
+                    }
+                    for question_index, points in enumerate([3, 2, 2, 2, 1] if weighted else [10])
+                ],
             }
             for week in range(1, 6)
         ],
@@ -118,7 +121,7 @@ def test_students_cannot_open_another_sections_quiz() -> None:
     cycle = create_cycle()
     teacher = cycle["teacher"]
     admin = sign_in("admin@quizbox.test", "admin123")
-    with connect() as connection:
+    with closing(connect()) as connection:
         connection.execute("INSERT INTO departments(id, name) VALUES (2, 'Other department')")
         connection.execute("INSERT INTO sections(id, department_id, name) VALUES (2, 2, 'Other section')")
         connection.execute(
@@ -128,6 +131,9 @@ def test_students_cannot_open_another_sections_quiz() -> None:
             FROM users WHERE username = 'anaya@quizbox.test'
             """
         )
+        outsider_id = connection.execute(
+            "SELECT id FROM users WHERE username = 'outsider@quizbox.test'"
+        ).fetchone()[0]
         connection.commit()
     outsider = sign_in("outsider@quizbox.test", "student123")
     set_clock(cycle["schedule"][0]["opens_at"])
@@ -137,6 +143,93 @@ def test_students_cannot_open_another_sections_quiz() -> None:
     assert client.get(f"/api/student/quizzes/{quiz_id}", headers=outsider).status_code == 404
     assert client.get("/api/teacher/roster", headers=admin).status_code == 403
     assert client.get("/api/teacher/roster", headers=teacher).status_code == 200
+    assert client.get(f"/api/teacher/students/{outsider_id}", headers=teacher).status_code == 404
+
+
+def test_five_week_reports_match_readme_and_include_all_absent_students() -> None:
+    cycle = create_cycle(weighted=True)
+    teacher = cycle["teacher"]
+    anaya = sign_in("anaya@quizbox.test", "student123")
+    rohan = sign_in("rohan@quizbox.test", "student123")
+    meera = sign_in("meera@quizbox.test", "student123")
+    kabir = sign_in("kabir@quizbox.test", "student123")
+    zoya = sign_in("zoya@quizbox.test", "student123")
+    rohan_choices = [
+        [1, 1, 1, 0, 1],
+        [1, 1, 1, 0, 0],
+        None,
+        [1, 1, 1, 1, 0],
+        [1, 1, 0, 0, 1],
+    ]
+
+    for week_index, scheduled_week in enumerate(cycle["schedule"]):
+        set_clock(scheduled_week["opens_at"])
+        tick()
+        with closing(connect()) as connection:
+            quiz_id = connection.execute(
+                "SELECT id FROM quizzes WHERE week_number = ?", (week_index + 1,)
+            ).fetchone()[0]
+        quiz = client.get(f"/api/student/quizzes/{quiz_id}", headers=rohan).json()
+        questions = quiz["questions"]
+
+        def submit(headers: dict[str, str], selected: list[int]) -> None:
+            response = client.post(
+                f"/api/student/quizzes/{quiz_id}/submit",
+                headers=headers,
+                json={
+                    "answers": [
+                        {"question_id": question["id"], "selected_index": selected[index]}
+                        for index, question in enumerate(questions)
+                    ]
+                },
+            )
+            assert response.status_code == 200, response.text
+
+        submit(anaya, [1] * len(questions))
+        if rohan_choices[week_index] is not None:
+            submit(rohan, rohan_choices[week_index])
+        if week_index == 0:
+            submit(meera, [1, 1, 0, 0, 1])
+        submit(kabir, [0] * len(questions))
+        set_clock(scheduled_week["deadline_at"])
+        tick()
+
+    teacher_roster = client.get("/api/teacher/roster", headers=teacher).json()
+    student_ids = {row["roll_number"]: row["id"] for row in teacher_roster["students"]}
+    rohan_profile = client.get(
+        f"/api/teacher/students/{student_ids['CS2402']}", headers=teacher
+    ).json()
+    assert rohan_profile["report_ready"] is True
+    report = rohan_profile["report"]
+    assert report["completion"] == {"submitted": 4, "total": 5, "percent": 80.0}
+    assert report["grade"] == {"earned": 30, "possible": 50, "percent": 60.0}
+    assert report["attempted_average"] == {"earned": 30, "possible": 40, "percent": 75.0}
+    assert [week["marks_earned"] for week in report["weekly_results"]] == [8, 7, 0, 9, 6]
+    assert report["weekly_results"][2]["status"] == "missed"
+    assert sum(topic["earned"] for topic in report["topic_marks"]) == 30
+    assert sum(topic["possible"] for topic in report["topic_marks"]) == 50
+
+    zoya_profile = client.get(
+        f"/api/teacher/students/{student_ids['CS2405']}", headers=teacher
+    ).json()["report"]
+    assert zoya_profile["completion"] == {"submitted": 0, "total": 5, "percent": 0.0}
+    assert zoya_profile["grade"] == {"earned": 0, "possible": 50, "percent": 0.0}
+    assert zoya_profile["attempted_average"] == {"earned": 0, "possible": 0, "percent": None}
+    assert all(week["status"] == "missed" for week in zoya_profile["weekly_results"])
+
+    kabir_profile = client.get(
+        f"/api/teacher/students/{student_ids['CS2404']}", headers=teacher
+    ).json()["report"]
+    assert kabir_profile["completion"]["submitted"] == 5
+    assert kabir_profile["grade"]["earned"] == 0
+    assert all(week["status"] == "submitted" and week["marks_earned"] == 0 for week in kabir_profile["weekly_results"])
+
+    assert tick() == {"opened": 0, "closed": 0}
+    with closing(connect()) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM student_reports").fetchone()[0] == 5
+        assert connection.execute(
+            "SELECT COUNT(*) FROM notifications WHERE kind = 'cycle_report'"
+        ).fetchone()[0] == 1
 
 
 def datetime_from_iso(value: str):

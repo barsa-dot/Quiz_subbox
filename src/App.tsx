@@ -32,6 +32,25 @@ type TeacherRoster = {
   next_deadline: string | null;
 };
 type TeacherNotification = { id: number; kind: string; message: string; created_at: string; quiz_id: number | null };
+type StudentReport = {
+  student: { id?: number; name?: string; full_name?: string; roll_number: string };
+  completion: { submitted: number; total: number; percent: number };
+  grade: { earned: number; possible: number; percent: number | null };
+  attempted_average: { earned: number; possible: number; percent: number | null } | null;
+  weekly_results: { week_number: number; topic: string; status: string; marks_earned?: number; marks_possible?: number; marks?: number | null; max_points?: number }[];
+  topic_marks: { topic: string; earned: number; possible: number }[];
+  generated_at?: string;
+};
+type StudentProfileResponse = {
+  report_ready: boolean;
+  report?: StudentReport;
+  student?: StudentReport["student"];
+  completion?: StudentReport["completion"];
+  grade?: StudentReport["grade"];
+  attempted_average?: StudentReport["attempted_average"];
+  weekly_results?: StudentReport["weekly_results"];
+  topic_marks?: StudentReport["topic_marks"];
+};
 type AdminSubscription = {
   id?: number;
   status: string;
@@ -353,6 +372,7 @@ function TeacherHome({ data }: { data: TeacherRoster }) {
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState(new Date());
+  const [profileStudentId, setProfileStudentId] = useState<number | null>(null);
   const students = roster.students.filter((student) => `${student.full_name} ${student.roll_number}`.toLowerCase().includes(search.toLowerCase()));
 
   async function refresh() {
@@ -376,6 +396,10 @@ function TeacherHome({ data }: { data: TeacherRoster }) {
     return () => window.clearInterval(timer);
   }, []);
 
+  if (profileStudentId !== null) {
+    return <StudentProfile studentId={profileStudentId} onBack={() => { setProfileStudentId(null); void refresh(); }} />;
+  }
+
   function weekStatusClass(status: string): string {
     return status === "missed" ? "status-missed" :
       status === "submitted" ? "status-submitted" :
@@ -393,7 +417,7 @@ function TeacherHome({ data }: { data: TeacherRoster }) {
       <div className="section-heading roster-head"><div><p className="eyebrow">CLASS ROSTER</p><h2>Your students</h2></div><div className="roster-tools"><button className="text-button refresh-button" onClick={() => void refresh()}>↻ Refresh marks</button><label className="search-wrap"><span className="sr-only">Search by student name or roll number</span><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search students…" /></label></div></div>
       {error && <p className="alert error" role="alert">{error}</p>}
       <div className="table-card"><table><thead><tr><th>STUDENT · ROLL NO.</th>{roster.weeks.map((week) => <th key={week.week_number}>WEEK {week.week_number}<small className="th-topic">{week.topic}</small></th>)}<th>COMPLETION</th><th>CURRENT GRADE</th></tr></thead><tbody>
-        {students.map((student) => <tr key={student.id}><td data-label="STUDENT · ROLL NO."><span className="student-name">{student.full_name}</span><small className="roll-number">{student.roll_number}</small></td>
+        {students.map((student) => <tr key={student.id}><td data-label="STUDENT · ROLL NO."><button className="student-link" onClick={() => setProfileStudentId(student.id)}>{student.full_name}</button><small className="roll-number">{student.roll_number}</small></td>
           {roster.weeks.map((week) => {
             const result = student.weeks.find((item) => item.week_number === week.week_number);
             return <td data-label={`WEEK ${week.week_number} · ${week.topic}`} key={week.week_number}>{result ? <div className="roster-week"><span className={`status-pill ${weekStatusClass(result.status)}`}>{statusLabel(result.status)}</span><strong className={result.status === "missed" ? "missed-mark" : ""}>{result.marks === null ? result.status === "missed" ? "0" : "—" : `${result.marks} / ${result.max_points}`}</strong></div> : <span className="grade-muted">—</span>}</td>;
@@ -405,6 +429,67 @@ function TeacherHome({ data }: { data: TeacherRoster }) {
       {notifications.length > 0 && <section className="weekly-summaries"><div className="section-heading"><div><p className="eyebrow">IN-APP UPDATES</p><h2>Weekly summaries</h2></div></div><div className="summary-list">{notifications.map((item) => <article className="summary-item" key={item.id}><span className="summary-icon" aria-hidden="true">✓</span><div><strong>{item.message}</strong><small>{new Date(item.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}</small></div></article>)}</div></section>}
       {roster.weeks.length === 0 && <div className="empty-roster">There is no active quiz cycle for this class yet. Once the department subscription is active, create and preview your five weekly packs below.</div>}
       <ScheduleBuilder />
+    </section>
+  );
+}
+
+function StudentProfile({ studentId, onBack }: { studentId: number; onBack: () => void }) {
+  const [profile, setProfile] = useState<StudentProfileResponse | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<StudentProfileResponse>(`/teacher/students/${studentId}`)
+      .then(setProfile)
+      .catch((reason: Error) => setError(reason.message));
+  }, [studentId]);
+
+  if (error) return <section className="quiz-panel"><button className="text-button back-button" onClick={onBack}>← Back to class roster</button><p className="alert error" role="alert">{error}</p></section>;
+  if (!profile) return <section className="quiz-panel"><button className="text-button back-button" onClick={onBack}>← Back to class roster</button><p className="muted">Loading student profile…</p></section>;
+
+  const report = profile.report ?? (
+    profile.student && profile.completion && profile.grade ? {
+      student: profile.student,
+      completion: profile.completion,
+      grade: profile.grade,
+      attempted_average: profile.attempted_average ?? null,
+      weekly_results: profile.weekly_results ?? [],
+      topic_marks: profile.topic_marks ?? [],
+    } : undefined
+  );
+  if (!report) return <section className="quiz-panel"><p className="alert error" role="alert">The profile response is incomplete. Refresh the class roster and try again.</p><button className="text-button" onClick={onBack}>← Back to class roster</button></section>;
+  const student = report.student;
+  const name = student.name ?? student.full_name ?? "Student";
+  const completion = report.completion;
+  const grade = report.grade;
+  const attempted = report.attempted_average;
+  const weekly = report.weekly_results ?? [];
+  const topics = report.topic_marks ?? [];
+
+  return (
+    <section className="profile-page">
+      <button className="text-button back-button" onClick={onBack}>← Back to class roster</button>
+      <div className="profile-heading"><div><p className="eyebrow">{profile.report_ready ? "FIVE-WEEK PROFILE" : "LIVE STUDENT PROFILE"}</p><h2>{name}</h2><p className="muted">Roll number {student.roll_number} · {profile.report_ready ? "Final quiz report" : "Cycle in progress"}</p></div><span className={profile.report_ready ? "status-pill status-submitted" : "status-pill status-upcoming"}>● &nbsp;{profile.report_ready ? "Report ready" : "Awaiting week five"}</span></div>
+      <div className="profile-metrics">
+        <article className="profile-metric"><span>COMPLETION</span><strong>{completion.submitted} of {completion.total} submitted</strong><small>{completion.percent}% completion</small></article>
+        <article className="profile-metric"><span>FIVE-WEEK QUIZ GRADE</span><strong>{grade.earned} of {grade.possible} marks</strong><small>{grade.percent === null ? "Awaiting results" : `${grade.percent}% of closed-cycle marks`}</small></article>
+      </div>
+      <div className="profile-detail-grid">
+        <section className="profile-card"><div className="section-heading"><div><p className="eyebrow">WEEK BY WEEK</p><h3>Quiz results</h3></div></div>
+          {weekly.length === 0 ? <p className="muted">No quizzes have been scheduled for this cycle.</p> : <ol className="profile-week-list">{weekly.map((week) => {
+            const earned = week.marks_earned ?? week.marks ?? 0;
+            const possible = week.marks_possible ?? week.max_points ?? 0;
+            return <li key={week.week_number}><span className="profile-week-index">{String(week.week_number).padStart(2, "0")}</span><span className="profile-week-topic"><strong>Week {week.week_number}</strong><small>{week.topic}</small></span><span className={`status-pill ${week.status === "missed" ? "status-missed" : week.status === "submitted" ? "status-submitted" : week.status === "submitted_early" ? "status-early" : "status-upcoming"}`}>{statusLabel(week.status)}</span><strong className={week.status === "missed" ? "missed-mark" : "profile-week-score"}>{week.status === "missed" ? `0 / ${possible}` : week.marks_earned === undefined && week.marks === null ? "—" : `${earned} / ${possible}`}</strong></li>;
+          })}</ol>}
+        </section>
+        <section className="profile-card"><div className="section-heading"><div><p className="eyebrow">TOPIC BREAKDOWN</p><h3>Marks by topic</h3></div></div>
+          {topics.length ? <div className="topic-list">{topics.map((topic) => {
+            const percent = topic.possible ? topic.earned / topic.possible * 100 : 0;
+            return <div className="topic-result" key={topic.topic}><div><strong>{topic.topic}</strong><span>{topic.earned} / {topic.possible}</span></div><div className="topic-track"><span style={{ width: `${percent}%` }} /></div></div>;
+          })}</div> : <p className="muted">{profile.report_ready ? "No topic marks are available." : "Topic marks appear in the final report after week five closes."}</p>}
+        </section>
+      </div>
+      <section className="attempted-average"><div><p className="eyebrow">SUBMITTED-QUIZ AVERAGE</p><strong>{attempted?.percent === null || !attempted ? "—" : `${attempted.earned} of ${attempted.possible} marks · ${attempted.percent}%`}</strong><small>This is separate from the current grade; missed quizzes are not included here.</small></div><span className="average-icon" aria-hidden="true">↗</span></section>
+      {!profile.report_ready && <p className="profile-footnote">The persistent five-week report is generated as soon as the fifth deadline closes. Missed quizzes then count as zero in the grade denominator.</p>}
     </section>
   );
 }

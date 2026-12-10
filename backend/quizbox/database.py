@@ -142,6 +142,15 @@ def initialize_database() -> None:
                 points_possible INTEGER NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS student_reports (
+                id INTEGER PRIMARY KEY,
+                cycle_id INTEGER NOT NULL REFERENCES quiz_cycles(id) ON DELETE CASCADE,
+                student_id INTEGER NOT NULL REFERENCES users(id),
+                report_json TEXT NOT NULL,
+                generated_at TEXT NOT NULL,
+                UNIQUE(cycle_id, student_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_reports_cycle ON student_reports(cycle_id);
             CREATE TABLE IF NOT EXISTS notifications (
                 id INTEGER PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id),

@@ -270,7 +270,147 @@ def process_due_quizzes(connection: sqlite3.Connection) -> dict[str, int]:
                 (quiz["teacher_id"], quiz["id"], message, now_value),
             )
             closed += 1
+        generate_completed_cycle_reports(connection, now_value)
     return {"opened": opened, "closed": closed}
+
+
+def _build_student_report(
+    connection: sqlite3.Connection,
+    student: sqlite3.Row,
+    quizzes: list[sqlite3.Row],
+    generated_at: str,
+) -> dict[str, Any]:
+    weekly_results = []
+    topic_totals: dict[str, dict[str, int]] = {}
+    submitted_count = 0
+    earned_total = 0
+    possible_total = 0
+    attempted_earned = 0
+    attempted_possible = 0
+    for quiz in quizzes:
+        submission = connection.execute(
+            """
+            SELECT points_earned, max_points, answers_json, submitted_at
+            FROM quiz_submissions WHERE quiz_id = ? AND student_id = ?
+            """,
+            (quiz["id"], student["student_id"]),
+        ).fetchone()
+        answers = {}
+        if submission:
+            submitted_count += 1
+            answers = {
+                answer["question_id"]: answer["selected_index"]
+                for answer in json.loads(submission["answers_json"])
+            }
+            attempted_earned += submission["points_earned"]
+            attempted_possible += submission["max_points"]
+        possible_total += quiz["max_points"]
+        points_earned = submission["points_earned"] if submission else 0
+        earned_total += points_earned
+        weekly_results.append({
+            "week_number": quiz["week_number"],
+            "topic": quiz["topic"],
+            "status": "submitted" if submission else "missed",
+            "marks_earned": points_earned,
+            "marks_possible": quiz["max_points"],
+            "submitted_at": submission["submitted_at"] if submission else None,
+        })
+
+        questions = connection.execute(
+            "SELECT topic, points, id, correct_index FROM quiz_questions WHERE quiz_id = ?",
+            (quiz["id"],),
+        ).fetchall()
+        for question in questions:
+            topic = question["topic"]
+            totals = topic_totals.setdefault(topic, {"earned": 0, "possible": 0})
+            totals["possible"] += question["points"]
+            if answers.get(question["id"]) == question["correct_index"]:
+                totals["earned"] += question["points"]
+
+    return {
+        "student": {
+            "id": student["student_id"],
+            "name": student["student_name"],
+            "roll_number": student["roll_number"],
+        },
+        "completion": {
+            "submitted": submitted_count,
+            "total": 5,
+            "percent": round(submitted_count / 5 * 100, 1),
+        },
+        "grade": {
+            "earned": earned_total,
+            "possible": possible_total,
+            "percent": round(earned_total / possible_total * 100, 1) if possible_total else 0,
+        },
+        "attempted_average": {
+            "earned": attempted_earned,
+            "possible": attempted_possible,
+            "percent": round(attempted_earned / attempted_possible * 100, 1)
+            if attempted_possible
+            else None,
+        },
+        "weekly_results": weekly_results,
+        "topic_marks": [
+            {"topic": topic, "earned": totals["earned"], "possible": totals["possible"]}
+            for topic, totals in sorted(topic_totals.items())
+        ],
+        "generated_at": generated_at,
+    }
+
+
+def generate_completed_cycle_reports(
+    connection: sqlite3.Connection, generated_at: str
+) -> int:
+    completed_cycles = connection.execute(
+        """
+        SELECT c.id, c.teacher_id
+        FROM quiz_cycles c
+        WHERE (SELECT COUNT(*) FROM quizzes q WHERE q.cycle_id = c.id) = 5
+          AND (SELECT COUNT(*) FROM quizzes q WHERE q.cycle_id = c.id AND q.status = 'closed') = 5
+        ORDER BY c.id
+        """
+    ).fetchall()
+    generated = 0
+    for cycle in completed_cycles:
+        quizzes = connection.execute(
+            "SELECT * FROM quizzes WHERE cycle_id = ? ORDER BY week_number",
+            (cycle["id"],),
+        ).fetchall()
+        students = connection.execute(
+            """
+            SELECT student_id, student_name, roll_number FROM cycle_students
+            WHERE cycle_id = ? ORDER BY student_name COLLATE NOCASE
+            """,
+            (cycle["id"],),
+        ).fetchall()
+        for student in students:
+            report = _build_student_report(
+                connection, student, quizzes, generated_at
+            )
+            result = connection.execute(
+                """
+                INSERT OR IGNORE INTO student_reports(cycle_id, student_id, report_json, generated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (cycle["id"], student["student_id"], json.dumps(report), generated_at),
+            )
+            generated += result.rowcount
+        if students:
+            fifth_quiz = quizzes[-1]
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO notifications(user_id, quiz_id, kind, message, created_at)
+                VALUES (?, ?, 'cycle_report', ?, ?)
+                """,
+                (
+                    cycle["teacher_id"],
+                    fifth_quiz["id"],
+                    f"Five-week reports are ready for {len(students)} students in the section.",
+                    generated_at,
+                ),
+            )
+    return generated
 
 
 def teacher_roster_data(
@@ -393,3 +533,73 @@ def teacher_notifications(
         (user_id,),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def teacher_student_profile(
+    connection: sqlite3.Connection,
+    teacher: dict[str, Any],
+    student_id: int,
+) -> dict[str, Any]:
+    cycle = connection.execute(
+        """
+        SELECT id FROM quiz_cycles
+        WHERE section_id = ? AND teacher_id = ? ORDER BY id DESC LIMIT 1
+        """,
+        (teacher["section_id"], teacher["id"]),
+    ).fetchone()
+    if cycle:
+        member = connection.execute(
+            """
+            SELECT student_id FROM cycle_students
+            WHERE cycle_id = ? AND student_id = ?
+            """,
+            (cycle["id"], student_id),
+        ).fetchone()
+    else:
+        member = connection.execute(
+            """
+            SELECT id AS student_id FROM users
+            WHERE id = ? AND role = 'student' AND section_id = ?
+            """,
+            (student_id, teacher["section_id"]),
+        ).fetchone()
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
+
+    if cycle:
+        report_row = connection.execute(
+            """
+            SELECT report_json FROM student_reports
+            WHERE cycle_id = ? AND student_id = ?
+            """,
+            (cycle["id"], student_id),
+        ).fetchone()
+        if report_row:
+            return {"report_ready": True, "report": json.loads(report_row["report_json"])}
+
+    student = connection.execute(
+        """
+        SELECT id, full_name, roll_number FROM users
+        WHERE id = ? AND role = 'student'
+        """,
+        (student_id,),
+    ).fetchone()
+    live_roster = teacher_roster_data(connection, teacher)
+    live_student = next(row for row in live_roster["students"] if row["id"] == student_id)
+    return {
+        "report_ready": False,
+        "student": dict(student),
+        "weekly_results": live_student["weeks"],
+        "completion": {
+            "submitted": live_student["completion_count"],
+            "total": live_student["cycle_count"] or 5,
+            "percent": round(live_student["completion_count"] / (live_student["cycle_count"] or 5) * 100, 1),
+        },
+        "grade": {
+            "earned": live_student["marks_earned"],
+            "possible": live_student["marks_possible"],
+            "percent": live_student["grade_percent"],
+        },
+        "attempted_average": None,
+        "topic_marks": [],
+    }
