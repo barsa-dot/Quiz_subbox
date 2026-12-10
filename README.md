@@ -38,7 +38,7 @@ npm.cmd install
 In the first terminal, seed the fictional canteen accounts, menus, plans and five-week pickup schedule, then start the API:
 
 ```powershell
-python -m backend.quizbox.canteen_seed
+python -m backend.quizbox.canteen_seed --simple-demo
 python -m uvicorn backend.quizbox.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
@@ -50,22 +50,18 @@ npm.cmd run dev -- --host 127.0.0.1
 
 Open **http://localhost:5173**. Vite forwards `/api` requests to the local API at `http://127.0.0.1:8000`. The SQLite database is created at `backend/quizbox.db`; it is ignored by Git. Set `QUIZBOX_DATABASE` to use another database file. If port 8000 is in use, start Uvicorn on a free port and set `$env:MC_API_TARGET` to its URL before starting Vite.
 
-### Demo accounts
+### Demo sign-in
 
 | Role | Email | Password |
 |---|---|---|
-| Personal customer | `customer@midnight.test` | `customer123` |
-| Second customer (for stock races) | `customer2@midnight.test` | `customer123` |
-| Workplace employee | `employee@midnight.test` | `employee123` |
-| Shift coordinator | `coordinator@midnight.test` | `coordinator123` |
-| Kitchen operator | `kitchen@midnight.test` | `kitchen123` |
-| Copper Kettle owner | `copper@midnight.test` | `restaurant123` |
-| Night Owl owner | `nightowl@midnight.test` | `restaurant123` |
+| Customer | `customer@midnight.test` | `customer123` |
+| Kitchen | `copper@midnight.test` | `restaurant123` |
+| Coordinator | `coordinator@midnight.test` | `coordinator123` |
 
 ### Try a five-meal restaurant pass
 
 1. Sign in as `customer@midnight.test` / `customer123`.
-2. Compare the two restaurant cards, including their five-meal price, validity, menu, pickup address and available breaks.
+2. Open the Copper Kettle Kitchen menu and check the five-meal price and pickup address.
 3. Buy a pass; the simulated receipt and five-credit balance appear on the customer dashboard.
 4. Reserve a dish for Friday at 11 PM. The balance becomes four. Move the same booking to Saturday at 1 AM; it stays at four. Cancel before the two-hour cutoff; the balance returns to five.
 5. To see the restaurant fulfil the order, sign in as `copper@midnight.test` / `restaurant123`, advance the order from booked to packing to ready, then return to the customer account and mark it collected.
@@ -85,7 +81,7 @@ Sign in as the coordinator, select six 11 PM bookings, and move them to 1 AM. Th
 For a clean canteen-only reset while preserving the original QuizBox tables and records:
 
 ```powershell
-python -m backend.quizbox.canteen_seed --reset-canteen --workplace-demo
+python -m backend.quizbox.canteen_seed --reset-canteen --simple-demo --workplace-demo
 ```
 
 ### Checks
@@ -102,5 +98,5 @@ Vercel serves the React frontend and FastAPI together. Turso stores the data out
 
 1. Create a libSQL database in Turso and generate a database token.
 2. Add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to the Vercel project's Production environment variables. Leave `VITE_CANTEEN_API_ORIGIN` unset so the frontend calls the API on the same Vercel address.
-3. Set the same two variables in your local terminal, then run `python -m pip install -r requirements.txt` and `python -m backend.quizbox.canteen_seed` to create the schema and fictional demo accounts in Turso. Use a dedicated database for this demo because its account passwords are public.
+3. Set the same two variables in your local terminal, then run `python -m pip install -r requirements.txt` and `python -m backend.quizbox.canteen_seed --simple-demo` to create the schema and fictional demo accounts in Turso. Use a dedicated database for this demo because its account passwords are public.
 4. Redeploy in Vercel and try the Customer sign-in.

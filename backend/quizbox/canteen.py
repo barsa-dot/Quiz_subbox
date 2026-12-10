@@ -338,6 +338,10 @@ def browse_restaurants(connection: sqlite3.Connection = Depends(get_db)) -> dict
                mp.included_meals, mp.validity_days
         FROM restaurants r JOIN meal_plans mp ON mp.restaurant_id = r.id
         WHERE r.owner_account_id IS NOT NULL AND mp.active = 1
+          AND r.id = COALESCE(
+              (SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'canteen_primary_restaurant'),
+              r.id
+          )
         ORDER BY r.name, mp.id
         """
     ).fetchall()
@@ -469,6 +473,10 @@ def dashboard(
         result["packing_list"] = _kitchen_list(connection, user)
     elif role == "restaurant_operator":
         result.update(_restaurant_dashboard(connection, user))
+        if user["workplace_id"] is not None:
+            result["workplace_packing_list"] = [
+                item for item in _kitchen_list(connection, user) if item["channel"] == "workplace"
+            ]
     return result
 
 
@@ -488,7 +496,11 @@ def purchase_pass(
     connection: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     plan = connection.execute(
-        "SELECT * FROM meal_plans WHERE id = ? AND active = 1",
+        """SELECT * FROM meal_plans WHERE id = ? AND active = 1
+           AND (channel = 'workplace' OR restaurant_id = COALESCE(
+               (SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'canteen_primary_restaurant'),
+               restaurant_id
+           ))""",
         (payload.plan_id,),
     ).fetchone()
     if plan is None:
@@ -910,13 +922,11 @@ def change_kitchen_status(
     ).fetchone()
     if booking is None:
         raise HTTPException(status_code=404, detail="Active packing item not found.")
-    if user["role"] == "restaurant_operator" and (
-        booking["channel"] != "restaurant" or booking["restaurant_id"] != user["restaurant_id"]
-    ):
-        raise HTTPException(status_code=404, detail="Packing item not found.")
-    if user["role"] == "kitchen" and (
-        booking["channel"] != "workplace" or booking["workplace_id"] != user["workplace_id"]
-    ):
+    if booking["channel"] == "workplace":
+        allowed = user["workplace_id"] is not None and booking["workplace_id"] == user["workplace_id"]
+    else:
+        allowed = user["role"] == "restaurant_operator" and booking["restaurant_id"] == user["restaurant_id"]
+    if not allowed:
         raise HTTPException(status_code=404, detail="Packing item not found.")
     workflow = (
         {"booked": "packing", "packing": "dispatched", "dispatched": "delivered"}
@@ -1410,6 +1420,7 @@ def seed_canteen(connection: sqlite3.Connection, reset: bool = False) -> None:
         ):
             connection.execute(f"DELETE FROM {table}")
         connection.execute("DELETE FROM app_settings WHERE key = 'canteen_clock_override'")
+        connection.execute("DELETE FROM app_settings WHERE key = 'canteen_primary_restaurant'")
 
     connection.execute(
         "INSERT OR IGNORE INTO workplaces(id, name, delivery_point) VALUES (1, 'Harbourlight Support Centre', 'North gate reception')"

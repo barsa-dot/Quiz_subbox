@@ -104,6 +104,7 @@ type DashboardData = {
   restaurant?: { id: number; name: string; description: string; pickup_location: string };
   restaurantCatalog?: Restaurant[];
   packing_list?: PackingItem[];
+  workplace_packing_list?: PackingItem[];
   dishes?: { id: number; name: string; description: string; active: number }[];
   orders?: RestaurantOrder[];
   restaurant_slots?: RestaurantSlot[];
@@ -140,8 +141,14 @@ const demoAccounts: Record<Role, { username: string; password: string; label: st
   employee: { username: "employee@midnight.test", password: "employee123", label: "Workplace employee" },
   coordinator: { username: "coordinator@midnight.test", password: "coordinator123", label: "Shift coordinator" },
   kitchen: { username: "kitchen@midnight.test", password: "kitchen123", label: "Kitchen operator" },
-  restaurant_operator: { username: "copper@midnight.test", password: "restaurant123", label: "Restaurant operator" },
+  restaurant_operator: { username: "copper@midnight.test", password: "restaurant123", label: "Kitchen" },
 };
+
+const demoRoles = [
+  { role: "customer", label: "Customer" },
+  { role: "restaurant_operator", label: "Kitchen" },
+  { role: "coordinator", label: "Coordinator" },
+] as const;
 
 async function foodApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -274,7 +281,7 @@ function Login({ onSubmit, busy, error }: {
         <div className="mc-demo">
           <div className="mc-demo-label"><span>TRY THE DEMO</span><span className="mc-demo-dot" /></div>
           <div className="mc-role-choices">
-            {(["customer", "employee", "coordinator", "kitchen", "restaurant_operator"] as Role[]).map((item) => (
+            {demoRoles.map(({ role: item, label }) => (
               <button
                 type="button"
                 key={item}
@@ -282,7 +289,7 @@ function Login({ onSubmit, busy, error }: {
                 className={role === item ? "mc-role-choice selected" : "mc-role-choice"}
                 onClick={() => setRole(item)}
               >
-                {item === "restaurant_operator" ? "Restaurant" : item === "coordinator" ? "Coordinator" : item === "kitchen" ? "Kitchen" : item === "employee" ? "Employee" : "Customer"}
+                {label}
               </button>
             ))}
           </div>
@@ -328,7 +335,7 @@ function AppShell({ user, onSignOut, authError }: { user: CanteenUser; onSignOut
 
   useEffect(() => { void refresh(); }, [refresh, refreshKey]);
 
-  const title = user.role === "customer" ? "Browse restaurants"
+  const title = user.role === "customer" ? "Order a meal"
     : user.role === "employee" ? "Tonight at work"
       : user.role === "coordinator" ? "Your night shift"
         : user.role === "kitchen" ? "Kitchen packing board"
@@ -433,7 +440,7 @@ function CustomerHome({ data, restaurants, refresh }: {
       {error && <div className="mc-alert mc-error" role="alert">{error}<button onClick={() => void refresh()}>Refresh options</button></div>}
       {notice && <div className="mc-alert mc-success" role="status">{notice}</div>}
       {pass && <section className="mc-pass-summary"><div><p className="mc-kicker">YOUR ACTIVE PASS</p><h2>{pass.plan_name}</h2><p>{pass.meal_credits} of {pass.initial_meals} meals left · Valid through {dateTime(pass.valid_until)}</p></div><div className="mc-pass-count"><strong>{pass.meal_credits}</strong><span>MEALS</span></div></section>}
-      <SectionHeading kicker="GOOD FOOD, YOUR PICKUP" title="Browse restaurants" trailing={`${restaurants.length} local kitchens`} />
+      <SectionHeading kicker="PICKUP MEALS" title={restaurants.length > 1 ? "Choose a kitchen" : "Menu and meal pass"} />
       {restaurants.length === 0 ? <EmptyState title="Restaurants are getting ready" message="Please check back soon for tonight’s menus and pickup times." /> : (
         <div className="mc-restaurant-grid">
           {restaurants.map((restaurant) => {
@@ -729,7 +736,7 @@ function CoordinatorHome({ data, refresh }: { data: DashboardData; refresh: () =
       {error && <p className="mc-alert mc-error" role="alert">{error}</p>}{notice && <p className="mc-alert mc-success" role="status">{notice}</p>}
       {!plan && <section className="mc-plan-purchase"><div><p className="mc-kicker">TEAM SUBSCRIPTION</p><h2>Five weeks of night-shift meals</h2><p>150 workplace deliveries · one receipt · ₹2,999 simulated payment.</p></div>{(data.plans ?? []).map((item) => <button className="mc-button mc-amber" key={item.id} disabled={busy} onClick={() => void buyTeamPlan(item.id)}>Activate · {money(item.price_cents)}</button>)}</section>}
       {plan && <div className="mc-plan-receipt"><strong>{plan.plan_name}</strong><span>Receipt {plan.receipt_number} · {plan.meal_credits} meals remain</span></div>}
-      <section className="mc-demo-clock"><div><p className="mc-kicker">PRESENTATION TOOL</p><h2>Simulated service clock</h2><p>Advance to a cutoff to lock slots, or fast-forward across all five weeks for the final report.</p></div><div className="mc-clock-controls"><label>Current time · IST<input type="datetime-local" value={demoClock} onChange={(event) => setDemoClock(event.target.value)} /></label><button className="mc-button mc-secondary" disabled={busy || !demoClock} onClick={() => void setClock(demoClock)}>Set demo time</button><button className="mc-button mc-amber" disabled={busy || !slots.length} onClick={fastForward}>Fast-forward past last delivery</button></div></section>
+
       <SectionHeading kicker="TEAM BREAKS" title="Booking roster" trailing={`${bookings.length} active meal boxes`} />
       <section className="mc-team-controls">
         <label className="mc-field-label" htmlFor="destination-slot">Move selected bookings to</label>
@@ -740,8 +747,11 @@ function CoordinatorHome({ data, refresh }: { data: DashboardData; refresh: () =
         <div className="mc-table-wrap"><table className="mc-table"><thead><tr><th><span className="sr-only">Select</span></th><th>EMPLOYEE</th><th>MEAL</th><th>BREAK · LOCAL DATE</th><th>STATUS</th></tr></thead><tbody>{bookings.map((booking) => <tr key={booking.id}><td><input aria-label={`Select ${booking.full_name}'s ${booking.dish_name} booking`} type="checkbox" checked={selected.includes(booking.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, booking.id] : current.filter((id) => id !== booking.id))} /></td><td><strong>{booking.full_name}</strong></td><td>{booking.dish_name}</td><td>{dateTime(booking.service_at)} IST</td><td><span className={`mc-state state-${booking.status}`}>{statusText(booking.status)}</span></td></tr>)}</tbody></table></div>}
       <SectionHeading kicker="DELIVERY PLANNING" title="Break slot capacities" />
       <div className="mc-slot-grid">{visibleSlots.map((slot) => <article className="mc-slot-card compact" key={slot.id}><span className="mc-slot-date">{dateTime(slot.service_at)} IST</span><div className="mc-capacity-track"><span style={{ width: `${Math.min(100, (slot.booked / slot.capacity) * 100)}%` }} /></div><strong>{slot.booked} / {slot.capacity} boxes</strong><small>{slot.location} · cutoff {dateTime(slot.cutoff_at)} IST</small></article>)}</div>
+      <details className="mc-settings"><summary>Reports and demo clock</summary>
+      <section className="mc-demo-clock"><div><p className="mc-kicker">PRESENTATION TOOL</p><h2>Simulated service clock</h2><p>Advance to a cutoff to lock slots, or fast-forward across all five weeks for the final report.</p></div><div className="mc-clock-controls"><label>Current time · IST<input type="datetime-local" value={demoClock} onChange={(event) => setDemoClock(event.target.value)} /></label><button className="mc-button mc-secondary" disabled={busy || !demoClock} onClick={() => void setClock(demoClock)}>Set demo time</button><button className="mc-button mc-amber" disabled={busy || !slots.length} onClick={fastForward}>Fast-forward past last delivery</button></div></section>
       <section className="mc-history-panel"><div><p className="mc-kicker">FIVE-WEEK RECONCILIATION</p><h2>Meal history</h2><p>Run after the last scheduled delivery closes. Includes all employees, even those who placed no orders. Restaurant pickups are excluded.</p></div><label className="mc-history-start">First week starts<input type="date" value={historyStart} onChange={(event) => setHistoryStart(event.target.value)} /></label><button className="mc-button mc-secondary" onClick={() => void makeHistory()}>Generate five-week report</button></section>
       {history && <section className="mc-report-results"><SectionHeading kicker={`${history.workplace} · STARTING ${history.week_start}`} title="Employee meal profiles" trailing={`${history.employees.length} employees`} /><div className="mc-report-totals">{history.workplace_totals_by_dish.map((item) => <span key={item.dish_name}><strong>{item.dish_name}</strong><small>{item.reserved} reserved · {item.delivered} delivered</small></span>)}</div><h3>Totals by break slot</h3><div className="mc-report-totals">{history.workplace_totals_by_slot.map((slot) => <span key={slot.service_at}><strong>{dateTime(slot.service_at)}</strong><small>{slot.reserved} reserved · {slot.delivered} delivered</small></span>)}</div>{history.employees.map((report) => <article className="mc-report-row" key={report.employee.id}><div className="mc-report-employee"><strong>{report.employee.name}</strong><span>{report.reserved_meals} reserved · {report.delivered_meals} delivered · {report.outstanding_deliveries} outstanding</span><small>{report.most_ordered_dishes.length ? report.most_ordered_dishes.map((item) => `${item.dish} ×${item.count}`).join(" · ") : "No bookings"}</small></div><div className="mc-report-weeks">{report.weekly_breakdown.map((week) => <span className={week.reserved_meals ? "has-orders" : ""} title={`Week ${week.week}: ${week.reserved_meals} reserved, ${week.delivered_meals} delivered`} key={week.week}><b>W{week.week}</b><small>{week.reserved_meals}/{week.delivered_meals}</small></span>)}</div></article>)}</section>}
+      </details>
     </div>
   );
 }
@@ -842,10 +852,13 @@ function RestaurantHome({ data, refresh }: { data: DashboardData; refresh: () =>
     {error && <p className="mc-alert mc-error" role="alert">{error}</p>}{notice && <p className="mc-alert mc-success" role="status">{notice}</p>}
     <SectionHeading kicker="YOUR KITCHEN" title="Restaurant orders" trailing={`${orders.length} active pickups`} />
     {orders.length === 0 ? <EmptyState title="No restaurant pickups yet" message="Your bookings will appear here, grouped by pickup time and dish." /> : <div className="mc-pack-groups">{orders.map((order) => <article className="mc-order-row" key={order.id}><div><span className="mc-channel-tag restaurant">PERSONAL PICKUP</span><h2>{order.dish_name}</h2><strong>{order.customer_name}</strong><p>{dateTime(order.service_at)} IST · {order.location}</p><span className={`mc-state state-${order.status}`}>{statusText(order.status)}</span></div><div><span className="mc-stock-count">{order.available_portions} portions left</span>{order.status !== "ready" && order.status !== "collected" && <button className="mc-button mc-amber" onClick={() => void advance(order)}>{order.status === "booked" ? "Start packing" : "Mark ready"}</button>}</div></article>)}</div>}
+    {data.workplace_packing_list && <KitchenHome data={{ ...data, packing_list: data.workplace_packing_list }} refresh={refresh} />}
+    <details className="mc-settings"><summary>Kitchen settings</summary>
     <div className="mc-owner-grid"><section className="mc-owner-card"><SectionHeading kicker="YOUR MENU" title="Dishes" />{(data.dishes ?? []).map((dish) => <div className="mc-owner-list-row" key={dish.id}><span><strong>{dish.name}</strong><small>{dish.description}</small></span><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void toggleDish(dish.id, !dish.active)}>{dish.active ? "Hide dish" : "Make live"}</button></div>)}<form className="mc-owner-form" onSubmit={(event) => void saveDish(event)}><label>Dish name<input value={dishName} onChange={(event) => setDishName(event.target.value)} required maxLength={120} /></label><label>Description<input value={dishDescription} onChange={(event) => setDishDescription(event.target.value)} /></label><button className="mc-button mc-amber" disabled={busy}>Add dish</button></form></section>
       <section className="mc-owner-card"><SectionHeading kicker="SELL A PASS" title="Restaurant plans" />{(data.plans ?? []).map((plan) => <div className="mc-owner-list-row" key={plan.id}><span><strong>{plan.name}</strong><small>{plan.included_meals} meals · {plan.validity_days} days</small></span><span className="mc-owner-price">{money(plan.price_cents)}</span><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void togglePlan(plan.id, !plan.active)}>{plan.active ? "Unpublish" : "Publish"}</button></div>)}<form className="mc-owner-form" onSubmit={(event) => void savePlan(event)}><label>Pass name<input value={planName} onChange={(event) => setPlanName(event.target.value)} required /></label><div className="mc-form-pair"><label>Meals<input type="number" min={1} value={planMeals} onChange={(event) => setPlanMeals(event.target.value)} required /></label><label>Price (₹)<input type="number" min={1} value={planPrice} onChange={(event) => setPlanPrice(event.target.value)} required /></label><label>Validity (days)<input type="number" min={1} value={planValidity} onChange={(event) => setPlanValidity(event.target.value)} required /></label></div><button className="mc-button mc-amber" disabled={busy}>Publish new pass</button></form></section></div>
     <div className="mc-owner-grid"><section className="mc-owner-card"><SectionHeading kicker="ADD A PICKUP" title="Publish a service slot" /><form className="mc-owner-form" onSubmit={(event) => void publishSlot(event)}><label>Shift starting date<input type="date" value={shiftDate} onChange={(event) => setShiftDate(event.target.value)} required /></label><label>Pickup break time<input type="time" value={serviceTime} onChange={(event) => setServiceTime(event.target.value)} required /><small>A Saturday 1:00 AM break can belong to Friday’s shift.</small></label><div className="mc-form-pair"><label>Break capacity<input type="number" min={1} value={capacity} onChange={(event) => setCapacity(event.target.value)} required /></label><label>Portions per dish<input type="number" min={1} value={stockPerDish} onChange={(event) => setStockPerDish(event.target.value)} required /></label></div><button className="mc-button mc-amber" disabled={busy}>Publish pickup slot</button></form></section>
       <section className="mc-owner-card"><SectionHeading kicker="PORTIONS PER SERVICE" title="Pickup stock" />{serviceSlots.length === 0 ? <p className="mc-muted-copy">Publish a service slot to set portions for each live dish.</p> : serviceSlots.map((slot) => <div className="mc-stock-row" key={`${slot.id}-${slot.dish_id}`}><div><strong>{slot.dish_name}</strong><small>{dateTime(slot.service_at)} · {slot.location} · {slot.available_portions} remaining</small></div><label>Set portions<input type="number" min={0} aria-label={`${slot.dish_name} portions for ${dateTime(slot.service_at)}`} value={stock[`${slot.id}-${slot.dish_id}`] ?? String(slot.available_portions)} onChange={(event) => setStock((current) => ({ ...current, [`${slot.id}-${slot.dish_id}`]: event.target.value }))} /></label><button className="mc-button mc-small mc-secondary" disabled={busy} onClick={() => void updateStock(slot.id, slot.dish_id)}>Save</button></div>)}</section></div>
+    </details>
   </div>;
 }
 

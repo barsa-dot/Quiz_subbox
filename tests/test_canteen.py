@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.quizbox.canteen import IST, seed_canteen, seed_workplace_demo
+from backend.quizbox.canteen_seed import main as seed_demo
 from backend.quizbox.database import connect, initialize_database
 from backend.quizbox.main import app
 from backend.quizbox.seed import seed as seed_quizbox
@@ -53,6 +54,28 @@ def buy_pass(headers: dict[str, str], plan_id: int, key: str = "demo-pass-key-00
 def purchase_restaurant(headers: dict[str, str], restaurant_id: int, key: str = "demo-pass-key-0001") -> dict:
     _, plan = restaurant_plan(restaurant_id)
     return buy_pass(headers, plan["id"], key)
+
+
+def test_simple_demo_lists_one_kitchen_and_assigns_its_operator_to_workplace(monkeypatch) -> None:
+    _, second_plan = restaurant_plan(2)
+    monkeypatch.setattr("sys.argv", ["canteen_seed", "--simple-demo", "--workplace-demo"])
+    seed_demo()
+
+    restaurants = client.get("/api/canteen/restaurants").json()["restaurants"]
+    assert [restaurant["name"] for restaurant in restaurants] == ["Copper Kettle Kitchen"]
+    customer = sign_in("customer@midnight.test", "customer123")
+    assert client.post(
+        "/api/canteen/passes",
+        headers=customer,
+        json={"plan_id": second_plan["id"], "idempotency_key": "hidden-restaurant-plan"},
+    ).status_code == 404
+
+    kitchen = sign_in("copper@midnight.test", "restaurant123")
+    deliveries = client.get("/api/canteen/dashboard", headers=kitchen).json()["workplace_packing_list"]
+    path = f"/api/canteen/kitchen/bookings/{deliveries[0]['id']}/status"
+    other_operator = sign_in("nightowl@midnight.test", "restaurant123")
+    assert client.post(path, headers=other_operator, json={"status": "packing"}).status_code == 404
+    assert client.post(path, headers=kitchen, json={"status": "packing"}).status_code == 200
 
 
 def test_seeded_canteen_is_additive_and_restaurant_owners_are_isolated() -> None:
