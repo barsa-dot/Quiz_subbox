@@ -162,6 +162,174 @@ def initialize_database() -> None:
                 UNIQUE(user_id, quiz_id, kind)
             );
             CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
+            CREATE TABLE IF NOT EXISTS workplaces (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                delivery_point TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS restaurants (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL,
+                pickup_location TEXT NOT NULL,
+                owner_account_id INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS canteen_accounts (
+                id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN (
+                    'employee', 'coordinator', 'kitchen', 'customer', 'restaurant_operator'
+                )),
+                workplace_id INTEGER REFERENCES workplaces(id),
+                restaurant_id INTEGER REFERENCES restaurants(id),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS canteen_sessions (
+                token_hash TEXT PRIMARY KEY,
+                account_id INTEGER NOT NULL REFERENCES canteen_accounts(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_canteen_sessions_account
+                ON canteen_sessions(account_id);
+            CREATE TABLE IF NOT EXISTS meal_plans (
+                id INTEGER PRIMARY KEY,
+                channel TEXT NOT NULL CHECK(channel IN ('workplace', 'restaurant')),
+                workplace_id INTEGER REFERENCES workplaces(id),
+                restaurant_id INTEGER REFERENCES restaurants(id),
+                name TEXT NOT NULL,
+                price_cents INTEGER NOT NULL CHECK(price_cents > 0),
+                included_meals INTEGER NOT NULL CHECK(included_meals > 0),
+                validity_days INTEGER NOT NULL CHECK(validity_days > 0),
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+                CHECK(
+                    (channel = 'workplace' AND workplace_id IS NOT NULL AND restaurant_id IS NULL)
+                    OR (channel = 'restaurant' AND restaurant_id IS NOT NULL AND workplace_id IS NULL)
+                )
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_workplace_plan
+                ON meal_plans(workplace_id, name) WHERE channel = 'workplace';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_restaurant_plan
+                ON meal_plans(restaurant_id, name) WHERE channel = 'restaurant';
+            CREATE INDEX IF NOT EXISTS idx_meal_plans_vendor
+                ON meal_plans(channel, workplace_id, restaurant_id, active);
+            CREATE TABLE IF NOT EXISTS meal_passes (
+                id INTEGER PRIMARY KEY,
+                plan_id INTEGER NOT NULL REFERENCES meal_plans(id),
+                buyer_account_id INTEGER NOT NULL REFERENCES canteen_accounts(id),
+                channel TEXT NOT NULL CHECK(channel IN ('workplace', 'restaurant')),
+                workplace_id INTEGER REFERENCES workplaces(id),
+                restaurant_id INTEGER REFERENCES restaurants(id),
+                receipt_number TEXT NOT NULL UNIQUE,
+                meal_credits INTEGER NOT NULL,
+                initial_meals INTEGER NOT NULL,
+                valid_from TEXT NOT NULL,
+                valid_until TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(id, buyer_account_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_meal_passes_buyer
+                ON meal_passes(buyer_account_id, channel, valid_until);
+            CREATE TABLE IF NOT EXISTS canteen_payments (
+                id INTEGER PRIMARY KEY,
+                buyer_account_id INTEGER NOT NULL REFERENCES canteen_accounts(id),
+                plan_id INTEGER NOT NULL REFERENCES meal_plans(id),
+                pass_id INTEGER NOT NULL UNIQUE REFERENCES meal_passes(id),
+                idempotency_key TEXT NOT NULL,
+                amount_cents INTEGER NOT NULL,
+                receipt_number TEXT NOT NULL UNIQUE,
+                payment_method TEXT NOT NULL,
+                paid_at TEXT NOT NULL,
+                UNIQUE(buyer_account_id, idempotency_key)
+            );
+            CREATE TABLE IF NOT EXISTS menu_dishes (
+                id INTEGER PRIMARY KEY,
+                channel TEXT NOT NULL CHECK(channel IN ('workplace', 'restaurant')),
+                workplace_id INTEGER REFERENCES workplaces(id),
+                restaurant_id INTEGER REFERENCES restaurants(id),
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+                CHECK(
+                    (channel = 'workplace' AND workplace_id IS NOT NULL AND restaurant_id IS NULL)
+                    OR (channel = 'restaurant' AND restaurant_id IS NOT NULL AND workplace_id IS NULL)
+                )
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_workplace_dish
+                ON menu_dishes(workplace_id, name) WHERE channel = 'workplace';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_restaurant_dish
+                ON menu_dishes(restaurant_id, name) WHERE channel = 'restaurant';
+            CREATE TABLE IF NOT EXISTS meal_shifts (
+                id INTEGER PRIMARY KEY,
+                channel TEXT NOT NULL CHECK(channel IN ('workplace', 'restaurant')),
+                workplace_id INTEGER REFERENCES workplaces(id),
+                restaurant_id INTEGER REFERENCES restaurants(id),
+                shift_date TEXT NOT NULL,
+                UNIQUE(channel, workplace_id, restaurant_id, shift_date),
+                CHECK(
+                    (channel = 'workplace' AND workplace_id IS NOT NULL AND restaurant_id IS NULL)
+                    OR (channel = 'restaurant' AND restaurant_id IS NOT NULL AND workplace_id IS NULL)
+                )
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_workplace_shift
+                ON meal_shifts(workplace_id, shift_date) WHERE channel = 'workplace';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_restaurant_shift
+                ON meal_shifts(restaurant_id, shift_date) WHERE channel = 'restaurant';
+            CREATE TABLE IF NOT EXISTS service_slots (
+                id INTEGER PRIMARY KEY,
+                shift_id INTEGER NOT NULL REFERENCES meal_shifts(id),
+                service_at TEXT NOT NULL,
+                cutoff_at TEXT NOT NULL,
+                location TEXT NOT NULL,
+                capacity INTEGER NOT NULL CHECK(capacity > 0),
+                locked_at TEXT,
+                UNIQUE(shift_id, service_at)
+            );
+            CREATE INDEX IF NOT EXISTS idx_slots_service_time ON service_slots(service_at, cutoff_at);
+            CREATE TABLE IF NOT EXISTS slot_stock (
+                slot_id INTEGER NOT NULL REFERENCES service_slots(id) ON DELETE CASCADE,
+                dish_id INTEGER NOT NULL REFERENCES menu_dishes(id),
+                available_portions INTEGER NOT NULL CHECK(available_portions >= 0),
+                PRIMARY KEY(slot_id, dish_id)
+            );
+            CREATE TABLE IF NOT EXISTS meal_bookings (
+                id INTEGER PRIMARY KEY,
+                account_id INTEGER NOT NULL REFERENCES canteen_accounts(id),
+                pass_id INTEGER NOT NULL REFERENCES meal_passes(id),
+                shift_id INTEGER NOT NULL REFERENCES meal_shifts(id),
+                slot_id INTEGER NOT NULL REFERENCES service_slots(id),
+                dish_id INTEGER NOT NULL REFERENCES menu_dishes(id),
+                channel TEXT NOT NULL CHECK(channel IN ('workplace', 'restaurant')),
+                status TEXT NOT NULL CHECK(status IN (
+                    'booked', 'packing', 'dispatched', 'delivered', 'ready', 'collected', 'cancelled'
+                )),
+                booked_at TEXT NOT NULL,
+                cancelled_at TEXT,
+                credit_restored INTEGER NOT NULL DEFAULT 0 CHECK(credit_restored IN (0, 1))
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_meal_per_shift
+                ON meal_bookings(account_id, shift_id)
+                WHERE status != 'cancelled';
+            CREATE INDEX IF NOT EXISTS idx_bookings_slot_status
+                ON meal_bookings(slot_id, status);
+            CREATE TABLE IF NOT EXISTS meal_move_audit (
+                id INTEGER PRIMARY KEY,
+                booking_id INTEGER NOT NULL REFERENCES meal_bookings(id),
+                from_slot_id INTEGER NOT NULL REFERENCES service_slots(id),
+                to_slot_id INTEGER NOT NULL REFERENCES service_slots(id),
+                moved_by INTEGER NOT NULL REFERENCES canteen_accounts(id),
+                moved_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS meal_history_snapshots (
+                id INTEGER PRIMARY KEY,
+                account_id INTEGER NOT NULL REFERENCES canteen_accounts(id),
+                workplace_id INTEGER NOT NULL REFERENCES workplaces(id),
+                week_start TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                generated_at TEXT NOT NULL,
+                UNIQUE(account_id, workplace_id, week_start)
+            );
             """
         )
 

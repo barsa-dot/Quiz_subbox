@@ -1,31 +1,43 @@
-# Codex build prompts
-Open the repository in Codex. Paste prompt 0 first, then run prompts 1–5 individually. Each prompt ends with the same checkpoint: review the diff, run the relevant checks, commit the finished change and push it.
+# Midnight Canteen conversion prompts
 
-## 0. Set up Git and publish the project brief
+## Start here — paste this into the existing VS Code Codex chat
 
-Use the current project folder. Initialize Git if needed. Check the branch, status, remotes and GitHub authentication. If no remote is configured and my GitHub account is authenticated, create a private GitHub repository called quizbox and configure origin. Preserve any existing remote and history. Stage README.md and PROMPTS.md. If they have changes, commit them with “Document the five-week quiz project” and push the current branch with upstream tracking. If the files are already committed, push the existing commit. If authentication is required, tell me the exact sign-in step and resume after I sign in. Show me the repository URL and the pushed commit hash.
+Read README.md and PROMPTS.md in the project root. Midnight Canteen is the new product direction. Switch from the previous QuizBox task to this conversion and implement milestones 1–7 in order. Inspect the actual code first. Reuse working infrastructure, repository history and existing user edits. Keep the app runnable between milestones. Start the local preview when runnable, tell me the actual URL, and continue working. Follow the Git checkpoint below after each milestone. Finish with verified run commands, demo logins, the demo walkthrough and push status.
 
-## 1. Build the foundation
-Read README.md. Implement a local university app using React, TypeScript and Vite, FastAPI and SQLite. Create student, teacher and department-admin roles with server-side authentication and authorization. Seed fictional users, one section and its enrolments. Give each role a working landing page. Document exact setup, seed, run and test commands, and local demo credentials. Verify that a student cannot access teacher or admin routes or another student's records. Run the app and tests and tell me how to try each role.
+## Git checkpoint for every milestone
 
-After the checks pass, review and stage only this task’s changes, commit and push the current branch to origin. Suggested commit message: “Add role-based accounts and section enrolment”. Adjust it to match the actual diff. Verify the remote branch contains the commit and report its short hash.
+Check the existing branch, remote, status and diff. Stage only the completed milestone’s changes, run relevant checks, commit with a short message describing the actual change, and push to the existing upstream. Verify the remote contains that commit. Preserve unrelated work. If authentication blocks a push, keep committing locally and report the pending commits. Exclude secrets and local databases.
 
-## 2. Set up the subscription and quiz cycle
-Implement a department admin screen for a digital weekly quiz-pack product, department subscriber, five-week plan, simulated payment receipt and subscription status. The teacher selects a subscribed section, start date, local release time and weekly deadline in Asia/Kolkata. They create five weekly MCQ packs with topic tags, choices, correct answers and points. Validate the schedule and question data before activation. Freeze the section roster and published question versions for each cycle. Show the teacher all five delivery dates before confirmation. Test active versus unpaid subscriptions and ownership checks.
+## 1. Adapt the existing foundation
 
-After the checks pass, review and stage only this task’s changes, commit and push the current branch to origin. Suggested commit message: “Schedule five weekly quizzes for subscribed sections”. Adjust it to match the actual diff. Verify the remote branch contains the commit and report its short hash.
+Inspect the current stack, migrations, auth, layouts, tests, scheduler and payment flow. Reuse suitable components. Introduce employee, shift coordinator and kitchen operator roles with server-side permissions. Scope employees to their own bookings and coordinators to their workplace. Use additive migrations and fictional canteen seed accounts. Preserve existing records and avoid assigning kitchen or coordinator privileges automatically to legacy users. Replace the academic landing pages, navigation and active quiz jobs. Check clean installation and upgrade against a copy of the existing database.
 
-## 3. Deliver and grade weekly quizzes
-Implement a persistent scheduled worker with a documented run command. Release each scheduled pack once to its enrolled section, recover after restarts and close submissions at the deadline. Give students upcoming, open, submitted and missed states. Let them submit once, score on the server and show their marks. Keep answer keys out of student responses while a quiz is open. Update the teacher's marks table on submission and add an in-app weekly summary at closing. Use a controllable clock to test release, restart, duplicate submission, missed deadlines and teacher visibility.
+## 2. Sell a plan and publish tonight’s menu
 
-After the checks pass, review and stage only this task’s changes, commit and push the current branch to origin. Suggested commit message: “Release weekly quizzes and record student marks”. Adjust it to match the actual diff. Verify the remote branch contains the commit and report its short hash.
+Implement a five-week workplace subscription, simulated payment, receipt and active dates. A repeated payment request must not charge or activate twice. Let the kitchen publish dishes, portions available for a service night, break slots, workplace delivery points, capacities and cutoffs. Seed paneer wraps, lemon rice and egg rolls. Give each shift a starting date and each slot an explicit timestamp. Test a Friday 11 PM slot and Saturday 1 AM slot belonging to the same Friday shift.
 
-## 4. Generate the five-week profiles
-Add a live teacher roster with each student's completed quizzes, closed quizzes, current quiz grade and next deadline. Calculate the live grade as marks earned on closed quizzes divided by their total possible marks. Before the first deadline show “Awaiting results.” Show early submissions separately until closure. Immediately after week five closes, generate one persistent report per roster member, including those with zero submissions, and notify the section teacher in-app. Include student name and roll number, five weekly statuses and marks, completion percentage, total earned/possible, current grade as a percentage, and topic-wise marks. Missed closed quizzes earn zero. Label attempted-only average separately and show a dash if none were attempted. Use the README example as an automated test. Test week-five restart, no duplicate reports or notifications, an all-absent student, and isolation between sections.
+## 3. Build the employee booking experience
 
-After the checks pass, review and stage only this task’s changes, commit and push the current branch to origin. Suggested commit message: “Generate five-week student progress profiles”. Adjust it to match the actual diff. Verify the remote branch contains the commit and report its short hash.
+Make the first mobile screen answer “What can I eat tonight, and when will it arrive?” Use a midnight-blue header, warm cream menu cards, legible type and amber primary actions. Show dish, availability, exact break date and time, and delivery point before confirmation. Support booking, changing and cancelling before cutoff. Enforce one meal per employee per shift, active plan coverage, inventory and slot capacity on the server. Test duplicate clicks, concurrent requests for the last portion, and cutoff boundaries. Show a helpful recovery action when a slot fills.
 
-## 5. Verify the full demo
-Add a local demo command using fictional data and a simulated clock to move through five weeks in minutes. Exercise a department payment, teacher setup, weekly delivery, submission, marking, missed quiz and final report. Include students completing all, some and none of the quizzes. Run the documented setup from a fresh database, run tests and production build, fix failures, and add a short presentation walkthrough. Report the commands you actually verified and any remaining limitations.
+## 4. Connect break changes to the kitchen
 
-After the checks pass, review and stage only this task’s changes, commit and push the current branch to origin. Suggested commit message: “Add a repeatable five-week class demo”. Adjust it to match the actual diff. Verify the remote branch contains the commit and report its short hash.
+Give the coordinator a booking roster with multi-select and a move preview showing old and new counts. Move all selected bookings in one transaction. Reject the entire change if either slot is locked, the destination lacks space, or any booking is ineligible. Keep dish choices and total boxes consistent. Build the kitchen packing board grouped by shift, slot, workplace and dish, with labelled transitions from booked to packing, dispatched and delivered. Refresh both dashboards after a move. Test the README’s 18/12 to 12/18 example and a failed move into a slot with only five spaces.
+
+## 5. Replace grades with five-week meal history
+
+After the last delivery slot closes and batches are reconciled, generate one summary per employee, including employees with zero bookings. Show reserved and delivered totals, most ordered dishes and a weekly breakdown. Define reserved as confirmed bookings excluding cancellations. Report outstanding deliveries separately. Provide workplace totals for the coordinator. Use actual booking history, preserve previous snapshots and make repeat generation safe. Verify the employee totals reconcile with kitchen delivery records.
+
+## 6. Test and present the conversion
+
+Seed a repeatable fictional night shift with 30 bookings and enough room to move six people. Provide a demo clock so the presenter can move from booking to cutoff and delivery. Verify the happy path and a capacity rejection through the UI. Inspect mobile employee and desktop kitchen views, keyboard navigation, status text, empty states and error feedback. Check the active product screens for leftover academic labels. Run the actual backend tests, frontend checks and production build. Add verified setup commands, preview URLs, demo accounts and a two-minute walkthrough to README.md. Report remaining limitations and the commits actually pushed.
+
+## 7. Add direct restaurant subscriptions
+
+Inspect the completed workplace flow. Extend the existing subscription, receipt, booking and kitchen services to support individual customers and restaurant-owned plans. Keep workplace billing and delivery operational. Allow an individual account without workplace membership. Model the restaurant selling the plan, the customer paying and the restaurant fulfilling each reservation. Seed two fictional restaurants with distinct menus and pickup locations.
+
+Add a mobile “Browse restaurants” screen. Show price, included meals, validity dates, pickup location and available slots before purchase. Let a customer buy a pass with a simulated payment, view the receipt and remaining meals, book a dish, move or cancel before cutoff, and track it through ready and collected. Start with restaurant pickup for personal plans. Deduct one credit per confirmed booking, preserve it on reschedule and restore it once on eligible cancellation. Reject expired passes and cross-restaurant use. Make payment and credit changes safe on retries and concurrent requests.
+
+Give restaurant operators access only to their own menus, plans, orders, stock and packing lists. Where both channels share a kitchen, draw from the same available portions and distinguish pickup from workplace delivery on the packing list. Update five-week reporting so workplace coordinators see only employer-funded activity.
+
+Verify a five-meal pass shows four after booking, four after rescheduling and five after eligible cancellation. Test a repeated payment, a duplicate cancellation, two people requesting the final portion, restaurant isolation and the original workplace demo. Review mobile and desktop screens, update demo instructions, then apply the Git checkpoint.

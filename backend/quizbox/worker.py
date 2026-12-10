@@ -3,6 +3,7 @@ import logging
 import time
 
 from .database import connect, initialize_database
+from .canteen import _lock_expired_slots
 from .quizzes import process_due_quizzes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -17,19 +18,25 @@ def run_once() -> dict[str, int]:
     return counts
 
 
+def lock_due_service_slots() -> None:
+    with connect() as connection:
+        _lock_expired_slots(connection)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run QuizBox's persistent quiz schedule worker.")
-    parser.add_argument("--once", action="store_true", help="Process due quizzes once and exit.")
+    parser = argparse.ArgumentParser(description="Lock Midnight Canteen service slots after cutoff.")
+    parser.add_argument("--once", action="store_true", help="Check service cutoffs once and exit.")
     parser.add_argument("--interval", type=int, default=15, help="Seconds between schedule checks.")
     arguments = parser.parse_args()
     if arguments.interval < 1:
         parser.error("--interval must be at least one second.")
+    initialize_database()
     if arguments.once:
-        run_once()
+        lock_due_service_slots()
         return
-    logging.info("Quiz schedule worker started (checking every %s seconds).", arguments.interval)
+    logging.info("Canteen cutoff worker started (checking every %s seconds).", arguments.interval)
     while True:
-        run_once()
+        lock_due_service_slots()
         time.sleep(arguments.interval)
 
 

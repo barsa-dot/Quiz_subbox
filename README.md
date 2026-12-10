@@ -1,113 +1,97 @@
-# QuizBox
+# Midnight Canteen
 
-QuizBox is a local subscription-based quiz service for university departments. A department subscribes to a five-week digital quiz pack for a class. The teacher prepares the questions and sets a weekly schedule. Each week, students receive a quiz, submit their answers and see their marks. The teacher can follow the class’s progress without collecting scores by hand.
+Midnight Canteen is a meal-box subscription for teams working overnight. An employer buys a five-week plan, employees choose meals for their breaks, and the kitchen gets a packing list for each workplace and delivery slot.
 
-## From signup to the fifth week
+## Subscribe directly to a restaurant
 
-1. A department admin selects a quiz pack and records a simulated payment.
-2. A teacher assigns the pack to a section, sets the release dates and deadlines, and previews all five quizzes.
-3. Students take each quiz during its scheduled window. Their marks appear in the teacher’s roster after submission.
-4. Once the fifth deadline passes, the teacher receives a profile for every enrolled student, including anyone who missed all five quizzes.
+An individual can browse participating restaurants, compare their menus, pickup locations, available nights, prices and included meals, then subscribe without an employer account. For example, a customer buys a five-dinner pass at a fictional Bengaluru restaurant, reserves a paneer wrap for Friday at 11 PM, and sees four meals available. Moving pickup to Saturday at 1 AM keeps the same reservation. Cancelling before cutoff returns the meal credit.
 
-## What the teacher sees
+The restaurant manages its own menu, plans, stock and pickup slots. Its packing list labels personal pickups separately from workplace deliveries. Each pass is valid only at the restaurant that sold it.
 
-Each profile includes the student’s name and roll number, weekly scores, missed quizzes, completion rate, quiz grade and marks by topic. Completion counts submitted quizzes. The current quiz grade uses points earned across quizzes whose deadlines have passed. A missed quiz earns zero after its deadline.
+## A night at the canteen
 
-For example, a student who scores **8, 7, missed, 9 and 6** on five ten-mark quizzes has completed **4/5 (80%)**. Their five-week quiz grade is **30/50 (60%)**, and their average on submitted quizzes is **30/40 (75%)**.
+On Friday, 18 employees book the 11 PM delivery and 12 book the 1 AM delivery. Before the kitchen starts packing, six people move to the later break. The coordinator selects those six bookings and changes their slot. The kitchen now needs 12 boxes at 11 PM on Friday and 18 at 1 AM on Saturday. All 30 employees keep their meal choices. The employer pays once for the plan.
 
-## Project scope
+## Who uses it
 
-The subscription product is a digital quiz pack, the subscriber is a department, and delivery happens when a scheduled quiz opens for its section. The app uses React with TypeScript and Vite, FastAPI and SQLite.
+| Role | What they do |
+|---|---|
+| Employee | Browse tonight’s menu, reserve one meal per shift, change the break slot before cutoff and track the box. |
+| Shift coordinator | Manage the workplace subscription and simulated payment receipt, reschedule team breaks, and review delivery history. |
+| Kitchen operator | Publish dishes and available portions, set slot capacities and cutoffs, pack by dish and workplace, and mark batches dispatched and delivered. |
 
-## Local setup
+## Operating rules
 
-Requirements: Python 3.11+ and Node.js 20+.
+- A shift belongs to its starting date in Asia/Kolkata. Display the actual calendar date beside every delivery time, especially after midnight.
+- Each active plan covers one box per enrolled employee per shift. Moving a booking retains the dish and entitlement. Accept a group move only when every selected booking can move.
+- At cutoff the kitchen locks the packing list. The five-week summary shows each employee’s reserved and delivered meals and the workplace totals by dish and break slot.
+
+## Run locally (Windows PowerShell)
+
+From the repository root, install the existing dependencies once:
 
 ```powershell
 python -m pip install -r requirements.txt
-npm install
-python -m backend.quizbox.seed --reset
+npm.cmd install
 ```
 
-Start the API, scheduler and frontend in three separate terminals from the repository root:
+In the first terminal, seed the fictional canteen accounts, menus, plans and five-week pickup schedule, then start the API:
 
 ```powershell
-python -m uvicorn backend.quizbox.main:app --reload
+python -m backend.quizbox.canteen_seed
+python -m uvicorn backend.quizbox.main:app --reload --host 127.0.0.1 --port 8000
 ```
+
+In a second terminal, start the web app:
 
 ```powershell
-python -m backend.quizbox.worker
+npm.cmd run dev -- --host 127.0.0.1
 ```
+
+Open **http://localhost:5173**. Vite forwards `/api` requests to the local API at `http://127.0.0.1:8000`. The SQLite database is created at `backend/quizbox.db`; it is ignored by Git. Set `QUIZBOX_DATABASE` to use another database file. If port 8000 is in use, start Uvicorn on a free port and set `$env:MC_API_TARGET` to its URL before starting Vite.
+
+### Demo accounts
+
+| Role | Email | Password |
+|---|---|---|
+| Personal customer | `customer@midnight.test` | `customer123` |
+| Second customer (for stock races) | `customer2@midnight.test` | `customer123` |
+| Workplace employee | `employee@midnight.test` | `employee123` |
+| Shift coordinator | `coordinator@midnight.test` | `coordinator123` |
+| Kitchen operator | `kitchen@midnight.test` | `kitchen123` |
+| Copper Kettle owner | `copper@midnight.test` | `restaurant123` |
+| Night Owl owner | `nightowl@midnight.test` | `restaurant123` |
+
+### Try a five-meal restaurant pass
+
+1. Sign in as `customer@midnight.test` / `customer123`.
+2. Compare the two restaurant cards, including their five-meal price, validity, menu, pickup address and available breaks.
+3. Buy a pass; the simulated receipt and five-credit balance appear on the customer dashboard.
+4. Reserve a dish for Friday at 11 PM. The balance becomes four. Move the same booking to Saturday at 1 AM; it stays at four. Cancel before the two-hour cutoff; the balance returns to five.
+5. To see the restaurant fulfil the order, sign in as `copper@midnight.test` / `restaurant123`, advance the order from booked to packing to ready, then return to the customer account and mark it collected.
+
+The two breaks belong to the same Friday shift even though one occurs after midnight. Payments are simulated; no card details or real payment provider are used.
+
+### Workplace demo
+
+To load the repeatable 30-booking coordinator example (18 at Friday 11 PM and 12 at Saturday 1 AM), run this once after the regular seed:
 
 ```powershell
-npm run dev
+python -m backend.quizbox.canteen_seed --workplace-demo
 ```
 
-Open the Vite URL printed by `npm run dev` (normally http://localhost:5173).
-The local SQLite database is `backend/quizbox.db`; it is ignored by Git.
-The worker checks the Asia/Kolkata schedule every 15 seconds and safely catches
-up after a restart. Use `python -m backend.quizbox.worker --once` to process due
-events once.
+Sign in as the coordinator, select six 11 PM bookings, and move them to 1 AM. The preview and resulting roster should show 12 and 18 boxes. Use the simulated service clock to close slots and generate the five-week employee report, including employees with no bookings. Restaurant passes and pickups remain separate from the employer-funded plan and report.
 
-## Demo accounts
-
-| Role | Username | Password |
-| --- | --- | --- |
-| Department admin | `admin@quizbox.test` | `admin123` |
-| Teacher | `teacher@quizbox.test` | `teacher123` |
-| Student (Anaya Sharma) | `anaya@quizbox.test` | `student123` |
-| Student (Rohan Kapoor) | `rohan@quizbox.test` | `student123` |
-| Student (Meera Iyer) | `meera@quizbox.test` | `student123` |
-| Student (Kabir Shah) | `kabir@quizbox.test` | `student123` |
-| Student (Zoya Fernandes) | `zoya@quizbox.test` | `student123` |
-
-These are fictional local-only accounts. The API stores only PBKDF2 password hashes and opaque session-token hashes. Role checks and teacher-to-section roster checks are enforced by the API.
-
-## Five-week demo and walkthrough
-
-Run the end-to-end simulation from a fresh demo database:
+For a clean canteen-only reset while preserving the original QuizBox tables and records:
 
 ```powershell
-python -m backend.quizbox.demo
+python -m backend.quizbox.canteen_seed --reset-canteen --workplace-demo
 ```
 
-The command resets only `backend/quizbox-demo.db` by default (not your regular
-`backend/quizbox.db`), simulates the admin payment, builds and schedules five
-quizzes, advances the Asia/Kolkata clock through release and deadline events,
-submits and scores work, and verifies the final reports. It includes a student
-who completes all quizzes, one who completes some, a student who submits zero
-marks, and Zoya, who attempts none. The verified worked-example profile is
-Rohan Kapoor: **4 of 5 submitted**, **30 of 50 marks (60%)**, and **30 of 40
-attempted marks (75%)**. Zoya's profile is **0 of 5 submitted** and **0 of 50**.
-
-To open the completed demo in the browser, set the API to the demo database
-before starting it:
-
-```powershell
-$env:QUIZBOX_DATABASE = "backend\quizbox-demo.db"
-python -m uvicorn backend.quizbox.main:app --reload
-```
-
-In another terminal run `npm run dev`, then sign in as the teacher. Search the
-roster for Rohan or Zoya and open their names to inspect the five-week profiles.
-The same demo database is also available to student accounts. If you explicitly
-set `QUIZBOX_DATABASE` before running the demo command, that database is reset
-instead of the dedicated demo database.
-
-For a live presentation, sign in as the department admin and activate the
-simulated pack; sign in as the teacher to edit all five weekly question packs,
-preview delivery dates and schedule the cycle; then sign in as Anaya and Rohan
-to take open quizzes and compare marks in the teacher roster. The scheduler
-closes deadlines and creates the final report automatically. To drive the final
-report quickly and repeatably, use the demo command above.
-
-Payments are simulated (no payment provider or real charge). The sample data
-contains one department section, and accounts are intended for local demos.
-
-## Checks
+### Checks
 
 ```powershell
 python -m pytest -q
-npm test
-npm run build
+npm.cmd test
+npm.cmd run build
 ```

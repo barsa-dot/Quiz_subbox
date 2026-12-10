@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
+from .canteen import router as canteen_router
 from .cycles import TIMEZONE, active_subscription, build_schedule, create_cycle
 from .database import get_db, initialize_database
 from .quizzes import (
@@ -20,7 +21,8 @@ from .quizzes import (
 from .security import require_role, token_digest, verify_password
 
 initialize_database()
-app = FastAPI(title="QuizBox API", version="1.0.0")
+app = FastAPI(title="Midnight Canteen API", version="2.0.0")
+app.include_router(canteen_router)
 
 
 class LoginRequest(BaseModel):
