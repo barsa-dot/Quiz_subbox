@@ -148,7 +148,8 @@ async function foodApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem("midnight-token");
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const response = await fetch(`/api/canteen${path}`, { ...init, headers });
+  const apiOrigin = import.meta.env.VITE_CANTEEN_API_ORIGIN?.replace(/\/+$/, "") ?? "";
+  const response = await fetch(`${apiOrigin}/api/canteen${path}`, { ...init, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: string } | null;
     throw new Error(body?.detail ?? `Request failed (${response.status})`);
