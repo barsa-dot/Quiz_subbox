@@ -1,6 +1,6 @@
 # QuizBox
 
-QuizBox is a proposed subscription-based quiz service for university departments. A department subscribes to a five-week digital quiz pack for a class. The teacher prepares the questions and sets a weekly schedule. Each week, students receive a quiz, submit their answers and see their marks. The teacher can follow the class’s progress without collecting scores by hand.
+QuizBox is a local subscription-based quiz service for university departments. A department subscribes to a five-week digital quiz pack for a class. The teacher prepares the questions and sets a weekly schedule. Each week, students receive a quiz, submit their answers and see their marks. The teacher can follow the class’s progress without collecting scores by hand.
 
 ## From signup to the fifth week
 
@@ -29,12 +29,17 @@ npm install
 python -m backend.quizbox.seed --reset
 ```
 
-In separate terminals from the repository root:
+Start the API, scheduler and frontend in three separate terminals from the repository root:
 
 ```powershell
 python -m uvicorn backend.quizbox.main:app --reload
-# In a third terminal, deliver scheduled quizzes and close deadlines:
+```
+
+```powershell
 python -m backend.quizbox.worker
+```
+
+```powershell
 npm run dev
 ```
 
@@ -52,8 +57,52 @@ events once.
 | Teacher | `teacher@quizbox.test` | `teacher123` |
 | Student (Anaya Sharma) | `anaya@quizbox.test` | `student123` |
 | Student (Rohan Kapoor) | `rohan@quizbox.test` | `student123` |
+| Student (Meera Iyer) | `meera@quizbox.test` | `student123` |
+| Student (Kabir Shah) | `kabir@quizbox.test` | `student123` |
+| Student (Zoya Fernandes) | `zoya@quizbox.test` | `student123` |
 
 These are fictional local-only accounts. The API stores only PBKDF2 password hashes and opaque session-token hashes. Role checks and teacher-to-section roster checks are enforced by the API.
+
+## Five-week demo and walkthrough
+
+Run the end-to-end simulation from a fresh demo database:
+
+```powershell
+python -m backend.quizbox.demo
+```
+
+The command resets only `backend/quizbox-demo.db` by default (not your regular
+`backend/quizbox.db`), simulates the admin payment, builds and schedules five
+quizzes, advances the Asia/Kolkata clock through release and deadline events,
+submits and scores work, and verifies the final reports. It includes a student
+who completes all quizzes, one who completes some, a student who submits zero
+marks, and Zoya, who attempts none. The verified worked-example profile is
+Rohan Kapoor: **4 of 5 submitted**, **30 of 50 marks (60%)**, and **30 of 40
+attempted marks (75%)**. Zoya's profile is **0 of 5 submitted** and **0 of 50**.
+
+To open the completed demo in the browser, set the API to the demo database
+before starting it:
+
+```powershell
+$env:QUIZBOX_DATABASE = "backend\quizbox-demo.db"
+python -m uvicorn backend.quizbox.main:app --reload
+```
+
+In another terminal run `npm run dev`, then sign in as the teacher. Search the
+roster for Rohan or Zoya and open their names to inspect the five-week profiles.
+The same demo database is also available to student accounts. If you explicitly
+set `QUIZBOX_DATABASE` before running the demo command, that database is reset
+instead of the dedicated demo database.
+
+For a live presentation, sign in as the department admin and activate the
+simulated pack; sign in as the teacher to edit all five weekly question packs,
+preview delivery dates and schedule the cycle; then sign in as Anaya and Rohan
+to take open quizzes and compare marks in the teacher roster. The scheduler
+closes deadlines and creates the final report automatically. To drive the final
+report quickly and repeatably, use the demo command above.
+
+Payments are simulated (no payment provider or real charge). The sample data
+contains one department section, and accounts are intended for local demos.
 
 ## Checks
 

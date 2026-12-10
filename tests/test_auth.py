@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 import pytest
@@ -135,3 +136,15 @@ def test_schedule_rejects_releases_in_the_past() -> None:
         json={"start_date": "2020-01-01", "release_time": "09:00", "deadline_days": 6},
     )
     assert response.status_code == 422
+
+
+def test_parallel_requests_use_independent_thread_safe_database_connections() -> None:
+    headers = sign_in("teacher@quizbox.test", "teacher123")
+    paths = ["/api/teacher/roster", "/api/teacher/notifications"] * 4
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        responses = list(executor.map(
+            lambda path: client.get(path, headers=headers),
+            paths,
+        ))
+
+    assert [response.status_code for response in responses] == [200] * len(paths)

@@ -287,7 +287,12 @@ function StudentHome({ data, user }: { data: StudentSummary; user: User }) {
         <div className="section-heading"><div><p className="eyebrow">YOUR JOURNEY</p><h2>Five weeks, one step at a time</h2></div><span className="muted tiny">{completed} of 5 submitted</span></div>
         <div className="week-strip">{[1, 2, 3, 4, 5].map((number) => {
           const week = summary.weeks.find((item) => item.week_number === number);
-          return <div className={`week-step ${week ? `week-${week.status}` : ""}`} key={number}><span className="week-number">{String(number).padStart(2, "0")}</span><span className="week-line" /><small>Week {number}</small><small className="week-caption">{week ? statusLabel(week.status) : "Not scheduled"}</small></div>;
+          const caption = week?.submission
+            ? `${week.submission.points_earned}/${week.submission.max_points} marks`
+            : week?.status === "missed"
+              ? "Missed · 0 marks"
+              : week ? statusLabel(week.status) : "Not scheduled";
+          return <div className={`week-step ${week ? `week-${week.status}` : ""}`} key={number}><span className="week-number">{String(number).padStart(2, "0")}</span><span className="week-line" /><small>Week {number}</small><small className="week-caption">{caption}</small></div>;
         })}</div>
       </section>
     </>
@@ -559,21 +564,36 @@ type ScheduleDate = { week: string; opens_at: string; deadline_at: string; opens
 
 const sampleTopics = ["Data structures", "Algorithm analysis", "Relational databases", "Web fundamentals", "Operating systems"];
 const sampleQuestions = [
-  ["Which structure follows FIFO order?", "Which operation adds an item to a queue?"],
-  ["What is the time complexity of binary search?", "Which notation describes an upper asymptotic bound?"],
-  ["Which key uniquely identifies a table row?", "What does a foreign key reference?"],
-  ["Which protocol securely transfers web pages?", "Which HTML element represents the main page content?"],
-  ["Which component schedules processes?", "What is a process waiting for I/O called?"],
+  [
+    { prompt: "Which structure follows FIFO order?", choices: "Queue | Stack | Tree | Graph", correct_index: 0 },
+    { prompt: "Which operation adds an item to a queue?", choices: "Enqueue | Dequeue | Pop | Peek", correct_index: 0 },
+  ],
+  [
+    { prompt: "What is the time complexity of binary search?", choices: "O(n) | O(log n) | O(n²) | O(1)", correct_index: 1 },
+    { prompt: "Which notation describes an asymptotic upper bound?", choices: "Theta | Big O | Omega | little o", correct_index: 1 },
+  ],
+  [
+    { prompt: "Which key uniquely identifies a table row?", choices: "Primary key | Foreign key | Index | View", correct_index: 0 },
+    { prompt: "What does a foreign key reference?", choices: "A key in another table | A row count | An index size | A view name", correct_index: 0 },
+  ],
+  [
+    { prompt: "Which protocol secures web page traffic?", choices: "HTTP | HTTPS | FTP | SSH", correct_index: 1 },
+    { prompt: "Which HTML element represents the page's main content?", choices: "header | main | aside | footer", correct_index: 1 },
+  ],
+  [
+    { prompt: "Which component schedules processes for the CPU?", choices: "CPU scheduler | Compiler | Page table | I/O controller", correct_index: 0 },
+    { prompt: "What is a process waiting for I/O commonly called?", choices: "Ready | Running | Blocked | Terminated", correct_index: 2 },
+  ],
 ];
 
 function initialPacks(): QuizPackDraft[] {
   return sampleTopics.map((topic, index) => ({
     topic,
-    questions: sampleQuestions[index].map((prompt) => ({
-      prompt,
+    questions: sampleQuestions[index].map((question) => ({
+      prompt: question.prompt,
       topic,
-      choices: "Option A | Option B | Option C | Option D",
-      correct_index: 0,
+      choices: question.choices,
+      correct_index: question.correct_index,
       points: 5,
     })),
   }));

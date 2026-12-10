@@ -1,5 +1,3 @@
-import sqlite3
-
 from .database import connect, initialize_database
 from .security import hash_password
 
@@ -8,6 +6,17 @@ def seed(reset: bool = False) -> None:
     initialize_database()
     with connect() as connection:
         if reset:
+            connection.execute("DELETE FROM notifications")
+            connection.execute("DELETE FROM student_reports")
+            connection.execute("DELETE FROM quiz_summaries")
+            connection.execute("DELETE FROM quiz_submissions")
+            connection.execute("DELETE FROM quiz_questions")
+            connection.execute("DELETE FROM quizzes")
+            connection.execute("DELETE FROM cycle_students")
+            connection.execute("DELETE FROM quiz_cycles")
+            connection.execute("DELETE FROM payment_receipts")
+            connection.execute("DELETE FROM subscriptions")
+            connection.execute("DELETE FROM app_settings")
             connection.execute("DELETE FROM sessions")
             connection.execute("DELETE FROM users")
             connection.execute("DELETE FROM sections")
