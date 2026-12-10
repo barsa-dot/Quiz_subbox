@@ -1,0 +1,16 @@
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.py[cod]
+backend/*.db
+backend/*.db-shm
+backend/*.db-wal
+.env
+.env.local
+coverage/
+*.db
+*.db-shm
+*.db-wal

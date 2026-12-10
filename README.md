@@ -17,4 +17,43 @@ For example, a student who scores **8, 7, missed, 9 and 6** on five ten-mark qui
 
 ## Project scope
 
-The subscription product is a digital quiz pack, the subscriber is a department, and delivery happens when a scheduled quiz opens for its section. The planned stack is React with TypeScript, FastAPI and SQLite.
+The subscription product is a digital quiz pack, the subscriber is a department, and delivery happens when a scheduled quiz opens for its section. The app uses React with TypeScript and Vite, FastAPI and SQLite.
+
+## Local setup
+
+Requirements: Python 3.11+ and Node.js 20+.
+
+```powershell
+python -m pip install -r requirements.txt
+npm install
+python -m backend.quizbox.seed --reset
+```
+
+In separate terminals from the repository root:
+
+```powershell
+python -m uvicorn backend.quizbox.main:app --reload
+npm run dev
+```
+
+Open the Vite URL printed by `npm run dev` (normally http://localhost:5173).
+The local SQLite database is `backend/quizbox.db`; it is ignored by Git.
+
+## Demo accounts
+
+| Role | Username | Password |
+| --- | --- | --- |
+| Department admin | `admin@quizbox.test` | `admin123` |
+| Teacher | `teacher@quizbox.test` | `teacher123` |
+| Student (Anaya Sharma) | `anaya@quizbox.test` | `student123` |
+| Student (Rohan Kapoor) | `rohan@quizbox.test` | `student123` |
+
+These are fictional local-only accounts. The API stores only PBKDF2 password hashes and opaque session-token hashes. Role checks and teacher-to-section roster checks are enforced by the API.
+
+## Checks
+
+```powershell
+python -m pytest -q
+npm test
+npm run build
+```
